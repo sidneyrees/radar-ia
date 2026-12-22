@@ -30,10 +30,12 @@ Ver "Sumar una fuente" para el detalle de cada tipo.
 
 ## Stack
 
-Next.js 16 (App Router, TypeScript), cero dependencias de UI. CSS plano con
-variables. El feed en sí no usa base de datos: se resuelve server-side,
-con revalidación cada 1h (ISR). Fuentes self-hosted vía `@fontsource` (sin
-llamadas a Google Fonts). Notificaciones push sí usan una base de datos
+Next.js 16 (App Router, TypeScript). UI con el estilo "neutral admin"
+compartido con AtomiCRM, Content Foundry y Signal Relay (sidebar + top bar +
+status bar, bottom nav en mobile, light/dark): port en CSS plano de la guía,
+sin Tailwind, en `app/globals.css`. Iconos `lucide-react`; fuentes Geist y
+Geist Mono locales (`app/fonts/`, vía `next/font/local`). El feed en sí no
+usa base de datos: se resuelve server-side, con revalidación cada 1h (ISR). Notificaciones push sí usan una base de datos
 (Neon) -- ver esa sección.
 
 ## Correr local
@@ -141,6 +143,6 @@ lleva ahí directo desde el dashboard (botón "Visit" al lado de un
 deployment puntual). El service worker, el estado de "instalada" como PWA,
 y el permiso de notificaciones quedan atados al origen exacto -- entrar
 por una URL de deployment distinta cada vez es, para el navegador, un
-sitio nuevo cada vez. La URL estable está en Project → **Domains** (por
-default algo como `<nombre-repo>.vercel.app`) -- esa es la que se instala
-y se guarda como favorita.
+sitio nuevo cada vez. La URL estable es **https://radar-ia.cadenceridge.com** (CNAME DNS-only
+en Cloudflare hacia Vercel, igual que `scout` y `book`) -- esa es la que se
+instala y se guarda como favorita.

@@ -1,4 +1,4 @@
-const CACHE = "radar-ia-v1";
+const CACHE = "radar-ia-v2";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();

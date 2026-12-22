@@ -1,0 +1,578 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  Bell,
+  BellOff,
+  CheckCheck,
+  ChevronDown,
+  Filter,
+  Inbox,
+  Layers,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Radar,
+  Sun,
+  X,
+} from "lucide-react";
+import { ReleaseItem, Source } from "@/lib/types";
+import { relativeDate } from "@/lib/formatDate";
+import { pushLabel, pushTitle, usePush, type PushStatus } from "./push-subscribe";
+
+const READ_KEY = "radar-ia:read";
+const THEME_KEY = "radar_theme";
+const SIDEBAR_KEY = "radar_sidebar";
+const TICKER_KEY = "radar_ticker";
+const DAY = 24 * 60 * 60 * 1000;
+
+type View = "all" | "unread";
+
+function loadReadIds(): Set<string> {
+  try {
+    const raw = window.localStorage.getItem(READ_KEY);
+    return raw ? new Set(JSON.parse(raw)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function saveReadIds(ids: Set<string>) {
+  try {
+    window.localStorage.setItem(READ_KEY, JSON.stringify([...ids]));
+  } catch {
+    // localStorage puede fallar (modo privado, cuota llena) -- no rompe la app,
+    // solo no persiste entre visitas.
+  }
+}
+
+function store(key: string, value: string) {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Sin persistencia: el cambio vale para esta visita.
+  }
+}
+
+function capped(n: number) {
+  return n > 99 ? "99+" : String(n);
+}
+
+function BrandMark() {
+  return (
+    <span className="brand-mark" aria-hidden="true">
+      <Radar strokeWidth={2} />
+    </span>
+  );
+}
+
+function NavBadge({ count, className }: { count: number; className?: string }) {
+  if (count <= 0) return null;
+  return <span className={`nav-badge${className ? ` ${className}` : ""}`}>{capped(count)}</span>;
+}
+
+export default function RadarApp({
+  items,
+  sources,
+  failedSources,
+  fetchedAt,
+}: {
+  items: ReleaseItem[];
+  sources: Source[];
+  failedSources: string[];
+  fetchedAt: string;
+}) {
+  const [view, setView] = useState<View>("all");
+  const [source, setSource] = useState<string>("all");
+  const [readIds, setReadIds] = useState<Set<string>>(new Set());
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(true);
+  const [collapsed, setCollapsed] = useState(false);
+  const [dark, setDark] = useState(false);
+  const [tickerOn, setTickerOn] = useState(true);
+  const [tickerPaused, setTickerPaused] = useState(false);
+  const push = usePush();
+
+  useEffect(() => {
+    setReadIds(loadReadIds());
+    const html = document.documentElement;
+    setDark(html.classList.contains("dark"));
+    setCollapsed(html.getAttribute("data-sidebar") === "collapsed");
+    try {
+      setTickerOn(window.localStorage.getItem(TICKER_KEY) !== "off");
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const markRead = useCallback((ids: string[]) => {
+    setReadIds((prev) => {
+      const next = new Set(prev);
+      ids.forEach((id) => next.add(id));
+      saveReadIds(next);
+      return next;
+    });
+  }, []);
+
+  function toggleTheme() {
+    const next = !dark;
+    setDark(next);
+    document.documentElement.classList.toggle("dark", next);
+    store(THEME_KEY, next ? "dark" : "light");
+  }
+
+  function toggleSidebar() {
+    const next = !collapsed;
+    setCollapsed(next);
+    if (next) document.documentElement.setAttribute("data-sidebar", "collapsed");
+    else document.documentElement.removeAttribute("data-sidebar");
+    store(SIDEBAR_KEY, next ? "collapsed" : "open");
+  }
+
+  function closeTicker() {
+    setTickerOn(false);
+    store(TICKER_KEY, "off");
+  }
+
+  function go(nextView: View, nextSource: string = "all") {
+    setView(nextView);
+    setSource(nextSource);
+    window.scrollTo({ top: 0 });
+  }
+
+  const stats = useMemo(() => {
+    const total = new Map<string, number>();
+    const unread = new Map<string, number>();
+    let unreadAll = 0;
+    for (const item of items) {
+      total.set(item.sourceId, (total.get(item.sourceId) || 0) + 1);
+      if (!readIds.has(item.id)) {
+        unread.set(item.sourceId, (unread.get(item.sourceId) || 0) + 1);
+        unreadAll++;
+      }
+    }
+    return { total, unread, unreadAll };
+  }, [items, readIds]);
+
+  const last30d = useMemo(
+    () => items.filter((i) => Date.now() - new Date(i.publishedAt).getTime() < 30 * DAY).length,
+    [items]
+  );
+
+  const filtered = items.filter(
+    (i) =>
+      (source === "all" || i.sourceId === source) && (view === "all" || !readIds.has(i.id))
+  );
+  const unreadInView = filtered.filter((i) => !readIds.has(i.id));
+  const activeSource = sources.find((s) => s.id === source);
+  const sourceColor = (id: string) => sources.find((s) => s.id === id)?.color;
+  const title = view === "unread" ? "Sin leer" : "Feed";
+
+  // Ticker: lo de los últimos 14 días; si no hay nada, los 8 más recientes.
+  const tickerItems = useMemo(() => {
+    const recent = items.filter((i) => Date.now() - new Date(i.publishedAt).getTime() < 14 * DAY);
+    return (recent.length > 0 ? recent : items).slice(0, 12);
+  }, [items]);
+  const tickerDuration = Math.max(20, tickerItems.length * 4) * 1.25;
+
+  return (
+    <div className="shell">
+      {/* Sidebar desktop: 240px, colapsa a rail de 56px */}
+      <aside className="sidebar" aria-label="Navegación principal">
+        <button className="brand" onClick={() => go("all")} title="Radar IA">
+          <BrandMark />
+          <span className="brand-name">Radar IA</span>
+        </button>
+
+        <div className="sidebar-scroll">
+          <nav>
+            <div className="nav-group">
+              <div className="nav-group-items">
+                <button
+                  className={`nav-item${view === "all" && source === "all" ? " active" : ""}`}
+                  onClick={() => go("all")}
+                  title="Todo"
+                >
+                  <span className="nav-icon-wrap">
+                    <Layers className="icon" />
+                  </span>
+                  <span className="label">Todo</span>
+                  <span className="count readout">{items.length}</span>
+                </button>
+                <button
+                  className={`nav-item${view === "unread" && source === "all" ? " active" : ""}`}
+                  onClick={() => go("unread")}
+                  title="Sin leer"
+                >
+                  <span className="nav-icon-wrap">
+                    <Inbox className="icon" />
+                    <NavBadge count={stats.unreadAll} />
+                  </span>
+                  <span className="label">Sin leer</span>
+                  <NavBadge count={stats.unreadAll} />
+                </button>
+              </div>
+            </div>
+
+            <div className={`nav-group${sourcesOpen ? "" : " closed"}`}>
+              <button
+                className="nav-group-header eyebrow"
+                onClick={() => setSourcesOpen((v) => !v)}
+                aria-expanded={sourcesOpen}
+              >
+                Fuentes
+                <ChevronDown className="icon-3-5" />
+              </button>
+              <div className="nav-group-items">
+                {sources.map((s) => {
+                  const unread = stats.unread.get(s.id) || 0;
+                  return (
+                    <button
+                      key={s.id}
+                      className={`nav-item${source === s.id ? " active" : ""}`}
+                      onClick={() => go(view, s.id)}
+                      title={s.label}
+                    >
+                      <span className="nav-icon-wrap">
+                        <span className="dot" style={{ background: s.color }} aria-hidden="true" />
+                        <NavBadge count={unread} />
+                      </span>
+                      <span className="label">{s.label}</span>
+                      {unread > 0 ? (
+                        <NavBadge count={unread} />
+                      ) : (
+                        <span className="count readout">{stats.total.get(s.id) || 0}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </nav>
+        </div>
+
+        <div className="sidebar-footer">
+          <PushRow status={push.status} onToggle={push.toggle} />
+          <p className="sidebar-note">
+            {sources.length} fuentes · se actualiza cada hora
+          </p>
+        </div>
+      </aside>
+
+      <div className="content">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button className="brand mobile-only" onClick={() => go("all")}>
+              <BrandMark />
+              <span className="brand-name">Radar IA</span>
+            </button>
+            <div className="desktop-only" style={{ alignItems: "center", gap: 8, minWidth: 0 }}>
+              <button
+                className="icon-btn"
+                onClick={toggleSidebar}
+                title={collapsed ? "Expandir barra lateral" : "Colapsar barra lateral"}
+                aria-label={collapsed ? "Expandir barra lateral" : "Colapsar barra lateral"}
+              >
+                {collapsed ? <PanelLeftOpen className="icon" /> : <PanelLeftClose className="icon" />}
+              </button>
+              <nav className="breadcrumbs" aria-label="Breadcrumb">
+                <button onClick={() => go("all")}>Inicio</button>
+                <span aria-hidden="true">/</span>
+                {activeSource ? (
+                  <>
+                    <button onClick={() => go(view)}>{title}</button>
+                    <span aria-hidden="true">/</span>
+                    <span className="current">{activeSource.label}</span>
+                  </>
+                ) : (
+                  <span className="current">{title}</span>
+                )}
+              </nav>
+            </div>
+          </div>
+          <div className="topbar-right">
+            <PushIconButton status={push.status} onToggle={push.toggle} />
+            <button
+              className="icon-btn"
+              onClick={toggleTheme}
+              title={dark ? "Modo claro" : "Modo oscuro"}
+              aria-label={dark ? "Modo claro" : "Modo oscuro"}
+            >
+              {dark ? <Sun className="icon" /> : <Moon className="icon" />}
+            </button>
+          </div>
+        </header>
+
+        <main className="main">
+          <div className="page">
+            <div className="page-header">
+              <div className="page-header-row">
+                <div className="page-title-wrap">
+                  <h1 className="page-title">{activeSource ? activeSource.label : title}</h1>
+                  <button
+                    className={`icon-btn${filtersOpen || activeSource ? " on" : ""}`}
+                    onClick={() => setFiltersOpen((v) => !v)}
+                    title="Filtrar por fuente"
+                    aria-label="Filtrar por fuente"
+                    aria-expanded={filtersOpen}
+                  >
+                    <Filter className="icon" />
+                    {activeSource && <span className="filter-count">1</span>}
+                  </button>
+                </div>
+                <div className="page-actions">
+                  <button
+                    className="btn btn-outline btn-sm"
+                    onClick={() => markRead(filtered.map((i) => i.id))}
+                    disabled={unreadInView.length === 0}
+                  >
+                    <CheckCheck className="icon" />
+                    Marcar como leído
+                  </button>
+                </div>
+              </div>
+              <p className="page-sub">
+                Lanzamientos de tu stack de IA en un solo feed — sin ir herramienta por herramienta.
+              </p>
+
+              {filtersOpen && (
+                <div className="filter-row" role="tablist" aria-label="Filtrar por herramienta">
+                  <button
+                    className={`chip${source === "all" ? " on" : ""}`}
+                    onClick={() => setSource("all")}
+                    role="tab"
+                    aria-selected={source === "all"}
+                  >
+                    Todas <span className="readout">{items.length}</span>
+                  </button>
+                  {sources.map((s) => (
+                    <button
+                      key={s.id}
+                      className={`chip${source === s.id ? " on" : ""}`}
+                      onClick={() => setSource(s.id)}
+                      role="tab"
+                      aria-selected={source === s.id}
+                    >
+                      <span className="dot" style={{ background: s.color }} aria-hidden="true" />
+                      {s.label} <span className="readout">{stats.total.get(s.id) || 0}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div className="filter-row">
+                <span className="count">
+                  <span className="readout">{filtered.length}</span> lanzamiento
+                  {filtered.length === 1 ? "" : "s"}
+                  {unreadInView.length > 0 && (
+                    <>
+                      {" · "}
+                      <span style={{ color: "var(--blue-text)" }}>
+                        {unreadInView.length} sin leer
+                      </span>
+                    </>
+                  )}
+                </span>
+              </div>
+            </div>
+
+            {failedSources.length > 0 && (
+              <div className="notice" role="status">
+                <AlertTriangle className="icon-3-5" />
+                <span>
+                  No se pudo cargar: {failedSources.join(", ")}. Puede ser rate limit de GitHub — se
+                  reintenta solo en la próxima actualización.
+                </span>
+              </div>
+            )}
+
+            {filtered.length === 0 ? (
+              view === "unread" && items.length > 0 ? (
+                <div className="empty">
+                  <span className="ic">
+                    <CheckCheck className="icon-5" />
+                  </span>
+                  <p className="t">Todo al día</p>
+                  <p className="d">No hay lanzamientos sin leer{activeSource ? ` de ${activeSource.label}` : ""}.</p>
+                  <button className="btn btn-outline btn-sm" onClick={() => go("all", source)}>
+                    Ver todo
+                  </button>
+                </div>
+              ) : (
+                <div className="empty">
+                  <p className="t">Nada por acá todavía</p>
+                  <p className="d">Sin lanzamientos en los últimos 3 meses.</p>
+                </div>
+              )
+            ) : (
+              <div className="feed">
+                {filtered.map((item) => {
+                  const isRead = readIds.has(item.id);
+                  return (
+                    <a
+                      key={item.id}
+                      className={`release${isRead ? " is-read" : ""}`}
+                      href={item.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => markRead([item.id])}
+                    >
+                      <div className="release-meta">
+                        <span className="source">
+                          <span
+                            className="dot"
+                            style={{ background: sourceColor(item.sourceId) ?? item.sourceColor }}
+                            aria-hidden="true"
+                          />
+                          {item.sourceLabel}
+                        </span>
+                        {item.version && (
+                          <span className="badge badge-sm badge-outline badge-mono">{item.version}</span>
+                        )}
+                        <span className="when readout" suppressHydrationWarning>
+                          {relativeDate(item.publishedAt)}
+                        </span>
+                      </div>
+                      <h2 className="release-title">
+                        {!isRead && <span className="unread" title="Sin leer" />}
+                        {item.title}
+                      </h2>
+                      {item.excerpt && <p className="release-excerpt">{item.excerpt}</p>}
+                    </a>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="page-foot">
+              Fuentes rastreadas: {sources.map((s) => s.label).join(" · ")}. Se actualiza cada hora;
+              lo de más de 3 meses se descarta. Para sumar una fuente, editá <code>lib/sources.ts</code>.
+            </p>
+          </div>
+        </main>
+
+        {tickerOn && tickerItems.length > 0 && (
+          <div className="statusbar-wrap">
+            <div className="statusbar">
+              <span className="summary">
+                <span className={`dot${failedSources.length > 0 ? " warn" : ""}`} aria-hidden="true" />
+                <span suppressHydrationWarning>
+                  {stats.unreadAll} sin leer · {last30d} en 30 días · {sources.length} fuentes · act.{" "}
+                  {relativeDate(fetchedAt)}
+                </span>
+              </span>
+              <span className="vsep" aria-hidden="true" />
+              <div
+                className="ticker"
+                role="marquee"
+                onMouseEnter={() => setTickerPaused(true)}
+                onMouseLeave={() => setTickerPaused(false)}
+                onTouchStart={() => setTickerPaused((v) => !v)}
+              >
+                <div
+                  className={`ticker-track${tickerPaused ? " paused" : ""}`}
+                  style={{ ["--ticker-duration" as string]: `${tickerDuration}s` }}
+                >
+                  {[0, 1].map((copy) =>
+                    tickerItems.map((item) => (
+                      <a
+                        key={`${copy}-${item.id}`}
+                        className="ticker-item"
+                        href={item.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => markRead([item.id])}
+                        aria-hidden={copy === 1 ? true : undefined}
+                        tabIndex={copy === 1 ? -1 : undefined}
+                      >
+                        <span
+                          className="dot"
+                          style={{ background: sourceColor(item.sourceId) ?? item.sourceColor }}
+                          aria-hidden="true"
+                        />
+                        <span>{item.sourceLabel}</span>
+                        <span className="readout">{item.version}</span>
+                        <span suppressHydrationWarning>· {relativeDate(item.publishedAt)}</span>
+                      </a>
+                    ))
+                  )}
+                </div>
+              </div>
+              <span className="eyebrow live">Live feed</span>
+              <button className="close" onClick={closeTicker} title="Cerrar" aria-label="Cerrar barra de estado">
+                <X className="icon-3-5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Mobile: bottom tab bar */}
+      <nav className="bottomnav" aria-label="Navegación principal">
+        <button className={view === "all" ? "active" : ""} onClick={() => go("all", source)}>
+          <Layers className="icon-5" />
+          Todo
+        </button>
+        <button className={view === "unread" ? "active" : ""} onClick={() => go("unread", source)}>
+          <Inbox className="icon-5" />
+          <NavBadge count={stats.unreadAll} />
+          Sin leer
+        </button>
+        <button
+          className={filtersOpen || activeSource ? "active" : ""}
+          onClick={() => {
+            setFiltersOpen(true);
+            window.scrollTo({ top: 0, behavior: "smooth" });
+          }}
+        >
+          <Filter className="icon-5" />
+          Fuentes
+        </button>
+      </nav>
+    </div>
+  );
+}
+
+function PushRow({ status, onToggle }: { status: PushStatus; onToggle: () => void }) {
+  if (status === "unsupported" || status === "checking") return null;
+  const on = status === "on";
+  const blocked = status === "denied";
+  return (
+    <button
+      className="nav-item"
+      onClick={onToggle}
+      disabled={blocked || status === "busy"}
+      title={pushTitle(status)}
+      role="switch"
+      aria-checked={on}
+    >
+      <span className="nav-icon-wrap">
+        {blocked ? <BellOff className="icon" /> : <Bell className="icon" />}
+      </span>
+      <span className="label">{pushLabel(status)}</span>
+      {!blocked && (
+        <span className={`switch${on ? " on" : ""}`} aria-hidden="true">
+          <span className="track" />
+        </span>
+      )}
+    </button>
+  );
+}
+
+function PushIconButton({ status, onToggle }: { status: PushStatus; onToggle: () => void }) {
+  if (status === "unsupported" || status === "checking") return null;
+  const blocked = status === "denied";
+  return (
+    <button
+      className="icon-btn mobile-only"
+      onClick={onToggle}
+      disabled={blocked || status === "busy"}
+      title={pushTitle(status)}
+      aria-label={pushTitle(status)}
+    >
+      {blocked ? <BellOff className="icon" /> : <Bell className="icon" />}
+      {status === "on" && <span className="pip" aria-hidden="true" />}
+    </button>
+  );
+}

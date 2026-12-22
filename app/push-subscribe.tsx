@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-type Status = "unsupported" | "checking" | "off" | "on" | "denied";
+export type PushStatus = "unsupported" | "checking" | "off" | "on" | "denied" | "busy";
 
 function urlBase64ToUint8Array(base64: string): Uint8Array {
   const padding = "=".repeat((4 - (base64.length % 4)) % 4);
@@ -11,8 +11,9 @@ function urlBase64ToUint8Array(base64: string): Uint8Array {
   return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
 }
 
-export default function PushSubscribe() {
-  const [status, setStatus] = useState<Status>("checking");
+/** Estado y acciones de las notificaciones push (Web Push + VAPID). */
+export function usePush() {
+  const [status, setStatus] = useState<PushStatus>("checking");
 
   useEffect(() => {
     if (
@@ -34,50 +35,79 @@ export default function PushSubscribe() {
     });
   }, []);
 
-  async function subscribe() {
-    const reg = await navigator.serviceWorker.ready;
-    const permission = await Notification.requestPermission();
-    if (permission !== "granted") {
-      setStatus("denied");
-      return;
-    }
-    const sub = await reg.pushManager.subscribe({
-      userVisibleOnly: true,
-      applicationServerKey: urlBase64ToUint8Array(
-        process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!
-      ) as BufferSource,
-    });
-    await fetch("/api/push/subscribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(sub.toJSON()),
-    });
-    setStatus("on");
-  }
-
-  async function unsubscribe() {
-    const reg = await navigator.serviceWorker.ready;
-    const sub = await reg.pushManager.getSubscription();
-    if (sub) {
-      await fetch("/api/push/subscribe", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ endpoint: sub.endpoint }),
+  const subscribe = useCallback(async () => {
+    setStatus("busy");
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const permission = await Notification.requestPermission();
+      if (permission !== "granted") {
+        setStatus(permission === "denied" ? "denied" : "off");
+        return;
+      }
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(
+          process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY!
+        ) as BufferSource,
       });
-      await sub.unsubscribe();
+      await fetch("/api/push/subscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      setStatus("on");
+    } catch {
+      setStatus("off");
     }
-    setStatus("off");
+  }, []);
+
+  const unsubscribe = useCallback(async () => {
+    setStatus("busy");
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.getSubscription();
+      if (sub) {
+        await fetch("/api/push/subscribe", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: sub.endpoint }),
+        });
+        await sub.unsubscribe();
+      }
+      setStatus("off");
+    } catch {
+      setStatus("on");
+    }
+  }, []);
+
+  const toggle = useCallback(() => {
+    if (status === "on") unsubscribe();
+    else if (status === "off") subscribe();
+  }, [status, subscribe, unsubscribe]);
+
+  return { status, toggle };
+}
+
+export function pushLabel(status: PushStatus): string {
+  switch (status) {
+    case "on":
+      return "Avisos activos";
+    case "denied":
+      return "Avisos bloqueados";
+    case "busy":
+      return "Actualizando…";
+    default:
+      return "Activar avisos";
   }
+}
 
-  if (status === "unsupported" || status === "checking") return null;
-
-  if (status === "denied") {
-    return <p className="pushNote">Notificaciones bloqueadas en el navegador -- activalas desde la config del sitio.</p>;
+export function pushTitle(status: PushStatus): string {
+  switch (status) {
+    case "on":
+      return "Notificaciones activas — clic para desactivar";
+    case "denied":
+      return "Notificaciones bloqueadas en el navegador: activalas desde la configuración del sitio";
+    default:
+      return "Activar notificaciones de nuevos lanzamientos";
   }
-
-  return (
-    <button className="pushBtn" onClick={status === "on" ? unsubscribe : subscribe}>
-      {status === "on" ? "notificaciones activas · desactivar" : "activar notificaciones"}
-    </button>
-  );
 }
