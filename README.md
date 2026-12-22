@@ -38,6 +38,22 @@ Geist Mono locales (`app/fonts/`, vía `next/font/local`). El feed en sí no
 usa base de datos: se resuelve server-side, con revalidación cada 1h (ISR). Notificaciones push sí usan una base de datos
 (Neon) -- ver esa sección.
 
+## Login
+
+Todo el sitio pide ingresar con Google, igual que Signal Relay y Content
+Foundry: mismo módulo (`lib/auth/googleSession.ts`, copia del de esos repos),
+mismo cliente OAuth que AtomiCRM, y solo entran los emails de
+`ADMIN_EMAILS` (se revisa en cada request: sacar un email corta su sesión).
+La sesión es una cookie firmada (`ri_session`, 7 días). `proxy.ts` deja
+pasar sin sesión solo `/login`, `/auth/*`, `/api/cron/*` (tiene su propio
+`CRON_SECRET`) y los archivos que la PWA necesita (manifest, SW, íconos).
+
+Variables: `APP_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
+`SESSION_SECRET`, `ADMIN_EMAILS` (ver `.env.example`). En Google Cloud
+Console, el cliente OAuth tiene que tener registrado el redirect URI
+`https://radar-ia.cadenceridge.com/auth/google/callback`. Sin las variables,
+el login muestra "no está configurado" y no deja entrar a nadie.
+
 ## Correr local
 
 ```bash

@@ -1,4 +1,4 @@
-const CACHE = "radar-ia-v2";
+const CACHE = "radar-ia-v3";
 
 self.addEventListener("install", (event) => {
   self.skipWaiting();
@@ -52,6 +52,17 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
+  // Login y sesión siempre van a la red, sin cache: si no, un "/" cacheado podría
+  // servirse después de cerrar sesión, o una redirección quedar guardada.
+  if (
+    url.origin !== self.location.origin ||
+    url.pathname.startsWith("/auth/") ||
+    url.pathname.startsWith("/api/") ||
+    url.pathname === "/login"
+  ) {
+    return;
+  }
+
   const isStatic = url.pathname.startsWith("/_next/static/") || url.pathname.startsWith("/icon-");
 
   if (isStatic) {
@@ -72,8 +83,11 @@ self.addEventListener("fetch", (event) => {
   event.respondWith(
     fetch(req)
       .then((res) => {
-        const copy = res.clone();
-        caches.open(CACHE).then((c) => c.put(req, copy));
+        // Solo 200 del mismo origen: nunca redirecciones (p. ej. "/" -> "/login" sin sesión).
+        if (res.ok && res.type === "basic" && !res.redirected) {
+          const copy = res.clone();
+          caches.open(CACHE).then((c) => c.put(req, copy));
+        }
         return res;
       })
       .catch(() => caches.match(req))

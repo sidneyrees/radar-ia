@@ -20,6 +20,7 @@ import {
 import { ReleaseItem, Source } from "@/lib/types";
 import { relativeDate } from "@/lib/formatDate";
 import { pushLabel, pushTitle, usePush, type PushStatus } from "./push-subscribe";
+import UserMenu, { type SessionUser } from "./user-menu";
 
 const READ_KEY = "radar-ia:read";
 const THEME_KEY = "radar_theme";
@@ -92,7 +93,24 @@ export default function RadarApp({
   const [dark, setDark] = useState(false);
   const [tickerOn, setTickerOn] = useState(true);
   const [tickerPaused, setTickerPaused] = useState(false);
+  const [user, setUser] = useState<SessionUser | null>(null);
   const push = usePush();
+
+  // La página es ISR y el proxy ya exige sesión; esto trae el usuario para el menú y,
+  // si la sesión venció mientras la app estaba abierta (o servida desde el SW), vuelve al login.
+  useEffect(() => {
+    fetch("/auth/me", { credentials: "same-origin" })
+      .then(async (res) => {
+        if (res.status === 401) {
+          window.location.replace("/login");
+          return;
+        }
+        if (res.ok) setUser((await res.json()).user);
+      })
+      .catch(() => {
+        // Offline: se queda con lo que hay en pantalla.
+      });
+  }, []);
 
   useEffect(() => {
     setReadIds(loadReadIds());
@@ -254,9 +272,7 @@ export default function RadarApp({
 
         <div className="sidebar-footer">
           <PushRow status={push.status} onToggle={push.toggle} />
-          <p className="sidebar-note">
-            {sources.length} fuentes · se actualiza cada hora
-          </p>
+          {user && <UserMenu user={user} variant="full" />}
         </div>
       </aside>
 
@@ -301,6 +317,11 @@ export default function RadarApp({
             >
               {dark ? <Sun className="icon" /> : <Moon className="icon" />}
             </button>
+            {user && (
+              <span className="mobile-only" style={{ marginLeft: 4 }}>
+                <UserMenu user={user} variant="avatar" />
+              </span>
+            )}
           </div>
         </header>
 
