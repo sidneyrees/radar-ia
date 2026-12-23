@@ -893,6 +893,14 @@ html[data-sidebar="collapsed"] .user-meta { display: none; }
   padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
 }
 
+.ai-summary { margin-bottom: 16px; }
+.ai-summary .panel-error { margin: 8px 0 0; }
+.ai-summary-box { border: 1px solid var(--border); border-radius: var(--radius); background: var(--card); padding: 12px 14px 2px; }
+.ai-summary-title { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; color: var(--muted-foreground); font-size: 12px; font-weight: 500; }
+.ai-summary-breaking { margin: 0 0 12px; border-left: 3px solid var(--amber-base); padding-left: 12px; }
+.ai-summary-breaking h4 { display: flex; align-items: center; gap: 6px; margin: 0 0 4px; color: var(--amber); font-size: 13px; font-weight: 600; }
+.ai-summary-none { margin: 0 0 12px; color: var(--muted-foreground); }
+
 .notes { overflow-wrap: anywhere; }
 .notes > div > :first-child, .notes > :first-child { margin-top: 0; }
 .notes h3, .notes h4, .notes h5 { margin: 20px 0 8px; font-weight: 600; line-height: 1.35; }

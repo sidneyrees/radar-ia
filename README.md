@@ -115,6 +115,23 @@ quitar.
 - **Notas**: un clic abre el panel con las notas completas (`/api/notes`);
   Ctrl/Cmd + clic abre el original. El HTML de terceros se descarta.
 
+## Resumen con IA
+
+El botón **Resumir** del panel de notas genera un resumen en español y separa lo
+que puede romper algo al actualizar. Usa la API de Claude (paga) y solo se llama
+al tocar el botón: el resultado queda en `release_summaries` (Neon), lo
+comparten todas las cuentas y no se vuelve a pagar, ni aunque se toque a la vez
+en dos dispositivos. Si las notas se editan después, el resumen no cambia.
+
+- `ANTHROPIC_API_KEY`: se crea en la [consola de Claude](https://platform.claude.com/)
+  y necesita crédito en la cuenta, que es aparte de una suscripción de claude.ai.
+  Sin la variable, el botón avisa que falta y el resto de la app sigue igual.
+- `SUMMARY_MODEL` (opcional): por defecto `claude-opus-5-6`, que cuesta unos
+  US$0,02 por release chico y US$0,20 por uno de 100.000 caracteres (estimado).
+  `claude-haiku-5-5` cuesta unas 40 veces menos.
+- Las notas de más de 400.000 caracteres no se resumen. Cada llamada deja en el
+  log los tokens usados.
+
 ## Tests y lint
 
 `npm test` (runner de Node, sin dependencias; necesita Node 22.18 o más) y

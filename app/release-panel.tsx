@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { Bookmark, Check, ExternalLink, Loader2, Undo2, X } from "lucide-react";
+import type { ReleaseSummary } from "@/lib/summary";
 import type { ReleaseItem } from "@/lib/types";
 import { relativeDate } from "@/lib/formatDate";
+import ReleaseSummaryBox from "./release-summary";
 
 const Notes = dynamic(() => import("./notes"), { ssr: false, loading: () => <Loading /> });
 
@@ -36,7 +38,7 @@ export default function ReleasePanel({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const [notes, setNotes] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState<{ notes: string; summary: ReleaseSummary | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -54,7 +56,7 @@ export default function ReleasePanel({
     })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
-        if (res.ok) setNotes(data.notes);
+        if (res.ok) setLoaded({ notes: data.notes, summary: data.summary ?? null });
         else setError(data.error || "No se pudieron cargar las notas.");
       })
       .catch(() => {
@@ -109,10 +111,13 @@ export default function ReleasePanel({
               <p className="panel-error" role="alert">{error}</p>
               <p>{item.excerpt}</p>
             </>
-          ) : notes === null ? (
+          ) : loaded === null ? (
             <Loading />
-          ) : notes.trim() ? (
-            <Notes markdown={notes} baseUrl={item.url} />
+          ) : loaded.notes.trim() ? (
+            <>
+              <ReleaseSummaryBox item={item} initial={loaded.summary} />
+              <Notes markdown={loaded.notes} baseUrl={item.url} />
+            </>
           ) : (
             <p className="panel-loading">Sin descripción publicada.</p>
           )}
