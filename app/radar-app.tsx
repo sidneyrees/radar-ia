@@ -19,7 +19,7 @@ import {
   X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { ReleaseItem, SourceRecord } from "@/lib/types";
+import { OnlyPrereleases, ReleaseItem, SourceRecord } from "@/lib/types";
 import { relativeDate } from "@/lib/formatDate";
 import { pushLabel, pushTitle, usePush, type PushStatus } from "./push-subscribe";
 import UserMenu, { type SessionUser } from "./user-menu";
@@ -81,12 +81,14 @@ export default function RadarApp({
   sources: allSources,
   sourcesEditable,
   failedSources,
+  onlyPrereleases,
   fetchedAt,
 }: {
   items: ReleaseItem[];
   sources: SourceRecord[];
   sourcesEditable: boolean;
   failedSources: string[];
+  onlyPrereleases: Record<string, OnlyPrereleases>;
   fetchedAt: string;
 }) {
   const [view, setView] = useState<View>("all");
@@ -350,6 +352,7 @@ export default function RadarApp({
               sources={allSources}
               editable={sourcesEditable}
               items={items}
+              onlyPrereleases={onlyPrereleases}
               onChanged={() => router.refresh()}
             />
           ) : (

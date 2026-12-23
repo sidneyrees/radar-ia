@@ -13,7 +13,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import type { ReleaseItem, SourceRecord } from "@/lib/types";
+import type { OnlyPrereleases, ReleaseItem, SourceRecord } from "@/lib/types";
 import { relativeDate } from "@/lib/formatDate";
 import { nextColor } from "@/lib/colors";
 
@@ -23,6 +23,7 @@ type Preview = {
   source: { kind: Kind; label: string; owner?: string; repo?: string; url?: string };
   sample: Array<{ title: string; version: string; publishedAt: string }>;
   stale: boolean;
+  onlyPrereleases: boolean;
 };
 
 const KIND_LABEL: Record<SourceRecord["kind"], string> = {
@@ -46,6 +47,39 @@ function target(s: SourceRecord): string {
   }
 }
 
+/** What a source without items in the feed says about itself. */
+function emptyReason(only: OnlyPrereleases | undefined): string {
+  if (!only) return "nada en los últimos 3 meses";
+  const scope = only.truncated ? "entre los últimos releases" : "en los últimos 3 meses";
+  return `sin versiones estables ${scope} · ${only.hidden} prerelease${only.hidden === 1 ? " oculta" : "s ocultas"}`;
+}
+
+function PrereleaseSwitch({
+  on,
+  disabled,
+  onToggle,
+}: {
+  on: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="switch-btn switch-label"
+      role="switch"
+      aria-checked={on}
+      onClick={onToggle}
+      disabled={disabled}
+    >
+      <span className={`switch${on ? " on" : ""}`} aria-hidden="true">
+        <span className="track" />
+      </span>
+      Incluir prereleases
+    </button>
+  );
+}
+
 async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, {
     ...init,
@@ -65,11 +99,13 @@ export default function SourcesManager({
   sources,
   editable,
   items,
+  onlyPrereleases,
   onChanged,
 }: {
   sources: SourceRecord[];
   editable: boolean;
   items: ReleaseItem[];
+  onlyPrereleases: Record<string, OnlyPrereleases>;
   onChanged: () => void;
 }) {
   const [list, setList] = useState(sources);
@@ -130,11 +166,11 @@ export default function SourcesManager({
       setConfirmId(null);
     });
 
-  const save = (s: SourceRecord, label: string, color: string) =>
+  const save = (s: SourceRecord, patch: SourcePatch) =>
     run(s.id, async () => {
       const { source } = await api<{ source: SourceRecord }>(`/api/sources/${encodeURIComponent(s.id)}`, {
         method: "PATCH",
-        body: JSON.stringify({ label, color }),
+        body: JSON.stringify(patch),
       });
       replace(source);
       setEditingId(null);
@@ -216,7 +252,7 @@ export default function SourcesManager({
                   source={s}
                   busy={busy}
                   onCancel={() => setEditingId(null)}
-                  onSave={(label, color) => save(s, label, color)}
+                  onSave={(patch) => save(s, patch)}
                 />
               );
             }
@@ -235,7 +271,7 @@ export default function SourcesManager({
                     </span>
                     {!s.paused && (
                       <span suppressHydrationWarning>
-                        {st ? `${st.count} en el feed · último ${relativeDate(st.newest)}` : "nada en los últimos 3 meses"}
+                        {st ? `${st.count} en el feed · último ${relativeDate(st.newest)}` : emptyReason(onlyPrereleases[s.id])}
                       </span>
                     )}
                   </div>
@@ -300,12 +336,14 @@ export default function SourcesManager({
       )}
 
       <p className="page-foot">
-        GitHub: sigue los releases del repo. RSS/Atom: pegá la URL del feed o de la página que lo enlaza. Los
+        GitHub: sigue los releases del repo, sin prereleases (canary, beta, rc…) salvo que las incluyas. RSS/Atom: pegá la URL del feed o de la página que lo enlaza. Los
         cambios se ven en el feed enseguida; lo ya publicado por una fuente nueva no dispara avisos push.
       </p>
     </div>
   );
 }
+
+type SourcePatch = { label: string; color: string; includePrereleases?: boolean };
 
 function EditRow({
   source,
@@ -316,16 +354,19 @@ function EditRow({
   source: SourceRecord;
   busy: boolean;
   onCancel: () => void;
-  onSave: (label: string, color: string) => void;
+  onSave: (patch: SourcePatch) => void;
 }) {
   const [label, setLabel] = useState(source.label);
   const [color, setColor] = useState(source.color);
+  const isGithub = source.kind === "github";
+  const [prereleases, setPrereleases] = useState(isGithub && (source.includePrereleases ?? false));
   return (
     <form
       className="source-row is-editing"
       onSubmit={(e) => {
         e.preventDefault();
-        if (label.trim()) onSave(label.trim(), color);
+        if (!label.trim()) return;
+        onSave({ label: label.trim(), color, ...(isGithub ? { includePrereleases: prereleases } : {}) });
       }}
     >
       <input
@@ -343,6 +384,9 @@ function EditRow({
         aria-label="Nombre"
         autoFocus
       />
+      {isGithub && (
+        <PrereleaseSwitch on={prereleases} disabled={busy} onToggle={() => setPrereleases((v) => !v)} />
+      )}
       <div className="source-actions">
         <button className="btn btn-default btn-sm" type="submit" disabled={busy || !label.trim()}>
           {busy ? <Loader2 className="icon spin" /> : <Check className="icon" />}
@@ -367,6 +411,7 @@ function AddSourceForm({
 }) {
   const [kind, setKind] = useState<Kind>("github");
   const [input, setInput] = useState("");
+  const [prereleases, setPrereleases] = useState(false);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [label, setLabel] = useState("");
   const [color, setColor] = useState(() => nextColor(usedColors));
@@ -388,7 +433,7 @@ function AddSourceForm({
     try {
       const p = await api<Preview>("/api/sources/preview", {
         method: "POST",
-        body: JSON.stringify({ kind, input }),
+        body: JSON.stringify({ kind, input, includePrereleases: prereleases }),
       });
       setPreview(p);
       setLabel(p.source.label);
@@ -405,7 +450,7 @@ function AddSourceForm({
     try {
       const { source } = await api<{ source: SourceRecord }>("/api/sources", {
         method: "POST",
-        body: JSON.stringify({ kind, input, label, color }),
+        body: JSON.stringify({ kind, input, label, color, includePrereleases: prereleases }),
       });
       onAdded(source);
     } catch (err) {
@@ -459,6 +504,17 @@ function AddSourceForm({
         </button>
       </form>
 
+      {kind === "github" && (
+        <PrereleaseSwitch
+          on={prereleases}
+          disabled={busy !== null}
+          onToggle={() => {
+            setPrereleases((v) => !v);
+            setPreview(null);
+          }}
+        />
+      )}
+
       {error && (
         <div className="form-error" role="alert">
           <AlertTriangle className="icon-3-5" />
@@ -480,7 +536,13 @@ function AddSourceForm({
                 </li>
               ))}
             </ul>
-            {preview.stale && (
+            {preview.onlyPrereleases && (
+              <p className="hint">
+                Por ahora solo publica prereleases: no va a aparecer en el feed hasta que saque una versión
+                estable, salvo que actives “Incluir prereleases”.
+              </p>
+            )}
+            {preview.stale && !preview.onlyPrereleases && (
               <p className="hint">
                 No publicó nada en los últimos 3 meses: no va a aparecer en el feed hasta que saque algo nuevo.
               </p>

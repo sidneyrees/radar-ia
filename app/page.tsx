@@ -6,7 +6,9 @@ export const revalidate = 3600;
 
 export default async function Home() {
   const { sources, editable } = await listSources();
-  const { items, failedSources, fetchedAt } = await getChangelog(sources.filter((s) => !s.paused));
+  const { items, failedSources, onlyPrereleases, fetchedAt } = await getChangelog(
+    sources.filter((s) => !s.paused)
+  );
 
   return (
     <RadarApp
@@ -14,6 +16,7 @@ export default async function Home() {
       sources={sources}
       sourcesEditable={editable}
       failedSources={failedSources}
+      onlyPrereleases={onlyPrereleases}
       fetchedAt={fetchedAt}
     />
   );

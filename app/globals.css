@@ -822,6 +822,8 @@ html[data-sidebar="collapsed"] .user-meta { display: none; }
 .source-actions .confirm-text { font-size: 13px; color: var(--muted-foreground); margin-right: 4px; }
 .switch-btn { display: inline-flex; align-items: center; padding: 6px; border-radius: calc(var(--radius) * 0.8); }
 .switch-btn:disabled { opacity: 0.5; }
+.switch-label { flex-shrink: 0; align-self: flex-start; gap: 8px; font-size: 13px; }
+.source-row .switch-label { align-self: center; }
 
 .add-source { gap: 12px; }
 .add-source-head { display: flex; align-items: center; justify-content: space-between; }

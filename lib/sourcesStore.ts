@@ -132,15 +132,21 @@ export async function createSource(input: Omit<Source, "id">): Promise<SourceRec
 
 export async function updateSource(
   id: string,
-  patch: { label?: string; color?: string; paused?: boolean }
+  patch: { label?: string; color?: string; paused?: boolean; includePrereleases?: boolean }
 ): Promise<SourceRecord | null> {
   const sql = requireSql();
   await ensureTable(sql);
+  const includePrereleases = patch.includePrereleases ?? null;
   const rows = (await sql`
     UPDATE sources SET
       label = COALESCE(${patch.label ?? null}, label),
       color = COALESCE(${patch.color ?? null}, color),
       paused = COALESCE(${patch.paused ?? null}::boolean, paused),
+      config = CASE
+        WHEN kind = 'github' AND ${includePrereleases}::boolean IS NOT NULL
+        THEN jsonb_set(config, '{includePrereleases}', to_jsonb(${includePrereleases}::boolean))
+        ELSE config
+      END,
       updated_at = now()
     WHERE id = ${id}
     RETURNING id, kind, label, color, config, paused

@@ -5,11 +5,25 @@ import {
   GithubSource,
   RssSource,
   MarkdownSource,
+  OnlyPrereleases,
 } from "./types";
+import {
+  PAGE_SIZE,
+  RELEASES_PER_SOURCE,
+  collectReleases,
+  publishedAt,
+  type GithubRelease,
+} from "./githubReleases";
 
-const RELEASES_PER_SOURCE = 5;
 const GITHUB_API = "https://api.github.com";
 export const MAX_AGE_MONTHS = 3;
+
+/** Oldest date that still gets into the feed. */
+export function feedCutoff(): Date {
+  const cutoff = new Date();
+  cutoff.setMonth(cutoff.getMonth() - MAX_AGE_MONTHS);
+  return cutoff;
+}
 
 function stripMarkdown(md: string, maxLen = 220): string {
   const text = md
@@ -46,7 +60,17 @@ function extractVersion(title: string): string | null {
   return m ? m[0] : null;
 }
 
-async function fetchGithubSource(source: GithubSource): Promise<ReleaseItem[]> {
+export type SourceFetch = {
+  items: ReleaseItem[];
+  /** Prereleases left out by the source's filter, within the feed window. Always 0 for non-GitHub. */
+  hiddenPrereleases: number;
+  /** The repo has releases, but the filter left none. */
+  onlyPrereleases: boolean;
+  /** Stopped at the page cap before covering the window. */
+  truncated: boolean;
+};
+
+async function fetchGithubSource(source: GithubSource): Promise<SourceFetch> {
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "User-Agent": "radar-ia-app",
@@ -55,30 +79,24 @@ async function fetchGithubSource(source: GithubSource): Promise<ReleaseItem[]> {
     headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
   }
 
-  const res = await fetch(
-    `${GITHUB_API}/repos/${source.owner}/${source.repo}/releases?per_page=${RELEASES_PER_SOURCE}`,
-    { headers, next: { revalidate: 3600 } }
-  );
+  // The URL does not depend on the filter, so switching the option reuses the cached pages.
+  const fetchPage = async (page: number): Promise<GithubRelease[]> => {
+    const res = await fetch(
+      `${GITHUB_API}/repos/${source.owner}/${source.repo}/releases?per_page=${PAGE_SIZE}&page=${page}`,
+      { headers, next: { revalidate: 3600 } }
+    );
+    if (!res.ok) throw new Error(`${source.id}: GitHub respondió ${res.status}`);
+    return res.json();
+  };
 
-  if (!res.ok) {
-    throw new Error(`${source.id}: GitHub respondió ${res.status}`);
-  }
+  const cutoff = feedCutoff();
+  const { releases, hidden, truncated } = await collectReleases(fetchPage, {
+    includePrereleases: source.includePrereleases ?? false,
+    cutoff,
+  });
 
-  const data = (await res.json()) as Array<{
-    id: number;
-    tag_name: string;
-    name: string | null;
-    html_url: string;
-    published_at: string | null;
-    created_at: string;
-    body: string | null;
-    draft: boolean;
-    prerelease: boolean;
-  }>;
-
-  return data
-    .filter((r) => !r.draft)
-    .map((r) => ({
+  return {
+    items: releases.map((r) => ({
       id: `${source.id}-${r.id}`,
       sourceId: source.id,
       sourceLabel: source.label,
@@ -86,9 +104,13 @@ async function fetchGithubSource(source: GithubSource): Promise<ReleaseItem[]> {
       version: r.tag_name,
       title: r.name?.trim() || r.tag_name,
       url: r.html_url,
-      publishedAt: r.published_at || r.created_at,
+      publishedAt: publishedAt(r),
       excerpt: r.body ? stripMarkdown(r.body) : "Sin descripción publicada.",
-    }));
+    })),
+    hiddenPrereleases: hidden.filter((r) => new Date(publishedAt(r)) >= cutoff).length,
+    onlyPrereleases: releases.length === 0 && hidden.length > 0,
+    truncated,
+  };
 }
 
 type RawItem = {
@@ -238,10 +260,10 @@ async function fetchMarkdownSource(source: MarkdownSource): Promise<ReleaseItem[
   });
 }
 
-export function fetchOneSource(source: Source): Promise<ReleaseItem[]> {
+export async function fetchOneSource(source: Source): Promise<SourceFetch> {
   if (source.kind === "github") return fetchGithubSource(source);
-  if (source.kind === "rss") return fetchRssSource(source);
-  return fetchMarkdownSource(source);
+  const items = await (source.kind === "rss" ? fetchRssSource(source) : fetchMarkdownSource(source));
+  return { items, hiddenPrereleases: 0, onlyPrereleases: false, truncated: false };
 }
 
 /** Fetches the given sources (pass only the active ones) and merges them into one feed. */
@@ -250,20 +272,27 @@ export async function getChangelog(sources: Source[]): Promise<ChangelogResult> 
 
   const items: ReleaseItem[] = [];
   const failedSources: string[] = [];
+  const failedSourceIds: string[] = [];
+  const onlyPrereleases: Record<string, OnlyPrereleases> = {};
+  const cutoff = feedCutoff();
 
   settled.forEach((result, i) => {
     if (result.status === "fulfilled") {
-      items.push(...result.value);
+      const recent = result.value.items.filter((it) => new Date(it.publishedAt) >= cutoff);
+      items.push(...recent);
+      if (recent.length === 0 && result.value.hiddenPrereleases > 0) {
+        onlyPrereleases[sources[i].id] = {
+          hidden: result.value.hiddenPrereleases,
+          truncated: result.value.truncated,
+        };
+      }
     } else {
       failedSources.push(sources[i].label);
+      failedSourceIds.push(sources[i].id);
     }
   });
 
-  const cutoff = new Date();
-  cutoff.setMonth(cutoff.getMonth() - MAX_AGE_MONTHS);
-  const recentItems = items.filter((i) => new Date(i.publishedAt) >= cutoff);
+  items.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
 
-  recentItems.sort((a, b) => new Date(b.publishedAt).getTime() - new Date(a.publishedAt).getTime());
-
-  return { items: recentItems, failedSources, fetchedAt: new Date().toISOString() };
+  return { items, failedSources, failedSourceIds, onlyPrereleases, fetchedAt: new Date().toISOString() };
 }

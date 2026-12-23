@@ -16,7 +16,7 @@ export async function GET(request: Request) {
   return Response.json(await listSources());
 }
 
-/** Body: { kind: "github" | "rss", input: string, label?: string, color?: string } */
+/** Body: { kind: "github" | "rss", input: string, label?: string, color?: string, includePrereleases?: boolean } */
 export async function POST(request: Request) {
   const denied = await guardApi(request);
   if (denied) return denied;
@@ -26,6 +26,7 @@ export async function POST(request: Request) {
     input?: string;
     label?: string;
     color?: string;
+    includePrereleases?: unknown;
   } | null;
   if (!body || (body.kind !== "github" && body.kind !== "rss") || typeof body.input !== "string") {
     return Response.json({ error: "Datos inválidos." }, { status: 400 });
@@ -36,7 +37,7 @@ export async function POST(request: Request) {
 
   let resolved;
   try {
-    resolved = await resolveSource(body.kind as NewSourceKind, body.input);
+    resolved = await resolveSource(body.kind as NewSourceKind, body.input, body.includePrereleases === true);
   } catch (err) {
     return Response.json({ error: (err as Error).message }, { status: 422 });
   }
@@ -64,8 +65,9 @@ export async function POST(request: Request) {
 
   // What the source already published is history, not news: mark it seen so the daily push
   // does not announce five "new" releases the day after adding it.
-  const sample = await fetchOneSource(created).catch(() => []);
-  await addSeenIds(sample.map((i) => i.id)).catch(() => {});
+  await fetchOneSource(created)
+    .then(({ items }) => addSeenIds(items.map((i) => i.id)))
+    .catch(() => {});
 
   revalidateFeed();
   return Response.json({ source: created }, { status: 201 });

@@ -5,6 +5,8 @@ export type GithubSource = {
   owner: string;
   repo: string;
   color: string;
+  /** Missing means false: sources saved before this option existed hide prereleases too. */
+  includePrereleases?: boolean;
 };
 
 export type RssSource = {
@@ -46,8 +48,19 @@ export type ReleaseItem = {
   excerpt: string;
 };
 
+/** Why a GitHub source has nothing in the feed although it did publish: all of it is hidden. */
+export type OnlyPrereleases = {
+  /** Prereleases hidden within the feed window. */
+  hidden: number;
+  /** True when it only got through the latest releases, not the whole window. */
+  truncated: boolean;
+};
+
 export type ChangelogResult = {
   items: ReleaseItem[];
   failedSources: string[];
+  failedSourceIds: string[];
+  /** By source id. */
+  onlyPrereleases: Record<string, OnlyPrereleases>;
   fetchedAt: string;
 };

@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import webpush from "web-push";
 import { getChangelog } from "@/lib/fetchChangelog";
+import { sourcesWithChangedFilter, splitUnseen } from "@/lib/newItems";
 import { activeSources } from "@/lib/sourcesStore";
 import {
   pushStorageConfigured,
   getSeenIds,
   addSeenIds,
+  getFilterStates,
+  saveFilterState,
   getAllSubscriptions,
   removeSubscription,
 } from "@/lib/push";
@@ -40,9 +43,21 @@ export async function GET(req: NextRequest) {
     vapidPrivate
   );
 
-  const { items } = await getChangelog(await activeSources());
+  const sources = await activeSources();
+  const { items, failedSourceIds } = await getChangelog(sources);
   const seenIds = await getSeenIds();
-  const newItems = items.filter((i) => !seenIds.has(i.id));
+  // A source that failed keeps its old state, so the change is handled on the next good run.
+  const readable = sources.filter((s) => !failedSourceIds.includes(s.id));
+  const changedFilter = sourcesWithChangedFilter(readable, await getFilterStates());
+  const { notify: newItems, silent } = splitUnseen(items, seenIds, changedFilter, new Date());
+
+  // Seen first, state after: if this stops halfway, the next run silences them again.
+  await addSeenIds(silent.map((i) => i.id));
+  for (const s of readable) {
+    if (s.kind === "github" && changedFilter.has(s.id)) {
+      await saveFilterState(s.id, s.includePrereleases ?? false);
+    }
+  }
 
   if (newItems.length === 0) {
     return NextResponse.json({ sent: false, newItems: 0 });
@@ -74,8 +89,9 @@ export async function GET(req: NextRequest) {
       try {
         await webpush.sendNotification(sub, payload);
         delivered++;
-      } catch (err: any) {
-        if (err?.statusCode === 404 || err?.statusCode === 410) {
+      } catch (err) {
+        const status = (err as { statusCode?: number } | null)?.statusCode;
+        if (status === 404 || status === 410) {
           await removeSubscription(sub.endpoint);
         }
       }

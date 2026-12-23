@@ -1,5 +1,5 @@
-import { fetchOneSource } from "./fetchChangelog";
-import type { GithubSource, ReleaseItem, RssSource } from "./types";
+import { fetchOneSource, type SourceFetch } from "./fetchChangelog";
+import type { GithubSource, RssSource } from "./types";
 
 /**
  * Turns what the user pasted in "Agregar fuente" into a source config, and proves it works by
@@ -8,14 +8,18 @@ import type { GithubSource, ReleaseItem, RssSource } from "./types";
 
 export type NewSourceKind = "github" | "rss";
 export type ResolvedSource = Omit<GithubSource, "id" | "color"> | Omit<RssSource, "id" | "color">;
-export type Resolution = { source: ResolvedSource; sample: ReleaseItem[] };
+export type Resolution = { source: ResolvedSource; fetched: SourceFetch };
 
 const TIMEOUT_MS = 10_000;
 
-export async function resolveSource(kind: NewSourceKind, rawInput: string): Promise<Resolution> {
+export async function resolveSource(
+  kind: NewSourceKind,
+  rawInput: string,
+  includePrereleases = false
+): Promise<Resolution> {
   const input = rawInput.trim();
   if (!input) throw new Error("Pegá un repo o una URL.");
-  return kind === "github" ? resolveGithub(input) : resolveRss(input);
+  return kind === "github" ? resolveGithub(input, includePrereleases) : resolveRss(input);
 }
 
 /** Accepts "owner/repo", "github.com/owner/repo" or any github.com URL inside the repo. */
@@ -28,7 +32,7 @@ export function parseGithubInput(input: string): { owner: string; repo: string }
   return m ? { owner: m[1], repo: m[2] } : null;
 }
 
-async function resolveGithub(input: string): Promise<Resolution> {
+async function resolveGithub(input: string, includePrereleases: boolean): Promise<Resolution> {
   const parsed = parseGithubInput(input);
   if (!parsed) throw new Error("Usá el formato owner/repo, por ejemplo vercel/next.js.");
 
@@ -55,14 +59,15 @@ async function resolveGithub(input: string): Promise<Resolution> {
     label: repo.name,
     owner: repo.owner.login,
     repo: repo.name,
+    includePrereleases,
   };
-  const sample = await fetchOneSource({ ...source, id: "preview", color: "" });
-  if (sample.length === 0) {
+  const fetched = await fetchOneSource({ ...source, id: "preview", color: "" });
+  if (fetched.items.length === 0 && !fetched.onlyPrereleases) {
     throw new Error(
       `${repo.owner.login}/${repo.name} no publica releases en GitHub, así que no hay nada para seguir.`
     );
   }
-  return { source, sample };
+  return { source, fetched };
 }
 
 /** Blocks obvious internal targets: this endpoint makes the server fetch a user-supplied URL. */
@@ -157,7 +162,7 @@ async function resolveRss(input: string): Promise<Resolution> {
     url: url.toString(),
     ...(format === "atom" ? { format: "atom" as const } : {}),
   };
-  const sample = await fetchOneSource({ ...source, id: "preview", color: "" });
-  if (sample.length === 0) throw new Error("El feed no tiene entradas que pueda leer.");
-  return { source, sample };
+  const fetched = await fetchOneSource({ ...source, id: "preview", color: "" });
+  if (fetched.items.length === 0) throw new Error("El feed no tiene entradas que pueda leer.");
+  return { source, fetched };
 }

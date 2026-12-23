@@ -52,6 +52,8 @@ export default async function LoginPage({
               {message}
             </div>
           )}
+          {/* Server route that redirects to Google: needs a full navigation, not a <Link>. */}
+          {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a className="btn btn-outline btn-lg login-google" href="/auth/google">
             <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
               <path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615z" />

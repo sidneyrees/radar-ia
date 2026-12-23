@@ -23,6 +23,12 @@ async function ensureTables(sql: any) {
       id TEXT PRIMARY KEY
     )
   `;
+  await sql`
+    CREATE TABLE IF NOT EXISTS source_filter_state (
+      source_id TEXT PRIMARY KEY,
+      include_prereleases BOOLEAN NOT NULL
+    )
+  `;
 }
 
 export async function saveSubscription(sub: PushSubscriptionJSON): Promise<void> {
@@ -61,6 +67,29 @@ export async function getSeenIds(): Promise<Set<string>> {
   await ensureTables(sql);
   const rows = (await sql`SELECT id FROM seen_items`) as Array<{ id: string }>;
   return new Set(rows.map((r) => r.id));
+}
+
+/** "Incluir prereleases" of each GitHub source as of the last cron run that could read it. */
+export async function getFilterStates(): Promise<Map<string, boolean>> {
+  const sql = getSql();
+  if (!sql) return new Map();
+  await ensureTables(sql);
+  const rows = (await sql`SELECT source_id, include_prereleases FROM source_filter_state`) as Array<{
+    source_id: string;
+    include_prereleases: boolean;
+  }>;
+  return new Map(rows.map((r) => [r.source_id, r.include_prereleases]));
+}
+
+export async function saveFilterState(sourceId: string, includePrereleases: boolean): Promise<void> {
+  const sql = getSql();
+  if (!sql) return;
+  await ensureTables(sql);
+  await sql`
+    INSERT INTO source_filter_state (source_id, include_prereleases)
+    VALUES (${sourceId}, ${includePrereleases})
+    ON CONFLICT (source_id) DO UPDATE SET include_prereleases = EXCLUDED.include_prereleases
+  `;
 }
 
 export async function addSeenIds(ids: string[]): Promise<void> {

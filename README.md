@@ -80,6 +80,12 @@ quitar.
   `<link rel="alternate">`). Se prueba antes de guardar (`/api/sources/preview`)
   y lo que la fuente ya publicó se marca como visto, para que el push del día
   siguiente no lo anuncie como nuevo.
+- **Incluir prereleases** (solo GitHub, apagada por defecto): si está apagada,
+  el feed omite lo que GitHub marca como prerelease y los tags o nombres con
+  canary, nightly, preview, alpha, beta, rc o dev como segmento separado. Se
+  guarda como `includePrereleases` en `config`; si falta, vale apagada. Cambiarla
+  no avisa releases viejos: el cron recuerda en `source_filter_state` con qué
+  opción corrió y, si cambió, marca como visto en silencio lo de más de 24 h.
 - **Pausar** deja la fuente guardada pero fuera del feed, del cron y de los
   avisos. Al reanudarla, lo que publicó mientras estaba pausada puede llegar
   como aviso.
@@ -89,6 +95,11 @@ quitar.
 - `markdown` y `categoryFilter` no se cargan desde la pantalla: son para casos
   puntuales y se definen a mano (abajo).
 
+## Tests y lint
+
+`npm test` (runner de Node, sin dependencias; necesita Node 22.18 o más) y
+`npm run lint` (ESLint).
+
 ## Tipos de fuente (detalle)
 
 Los tres tipos que entiende `lib/fetchChangelog.ts`. En la tabla `sources`,
@@ -97,7 +108,10 @@ para un caso que la pantalla no cubre (markdown, `categoryFilter`), insertá la
 fila a mano con esa forma.
 
 - **`kind: "github"`** -- un repo público con Releases. Agregá `owner`,
-  `repo` (los de `github.com/<owner>/<repo>`) y un color. Nada más.
+  `repo` (los de `github.com/<owner>/<repo>`) y un color. `includePrereleases: true` es
+  opcional. `lib/githubReleases.ts` filtra prereleases, después descarta tags
+  móviles ("stable", "v2") con las mismas notas que una versión X.Y.Z, y recién
+  ahí corta en 5. Lee páginas de 20 releases, hasta 5 por repo.
 - **`kind: "rss"`** -- un feed RSS 2.0 o Atom. Agregá `url`, un color, y
   `format: "atom"` si corresponde (default es RSS 2.0). Si el feed mezcla
   contenido que no es release (como el de OpenAI), sumá
@@ -122,7 +136,8 @@ implementado.
 
 La API de GitHub sin autenticar permite 60 requests/hora por IP. Con 7 de
 las 10 fuentes usando esa API y revalidación cada hora, en uso normal esto
-alcanza de sobra. Si en producción empezás a ver "no se pudo cargar"
+alcanza: cada repo gasta 1 o 2 requests por actualización (hasta 5 si casi todo
+lo que publica son prereleases). Ojo: cada cambio en Fuentes también actualiza. Si en producción empezás a ver "no se pudo cargar"
 seguido (Vercel comparte rangos de IP entre proyectos), generá un
 [token personal](https://github.com/settings/tokens) sin scopes especiales
 (alcanza con acceso de lectura a repos públicos) y agregalo en Vercel como
