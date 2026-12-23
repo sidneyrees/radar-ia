@@ -2,30 +2,31 @@ import { NextRequest, NextResponse } from "next/server";
 import webpush from "web-push";
 import { getChangelog } from "@/lib/fetchChangelog";
 import { sourcesWithChangedFilter, splitUnseen } from "@/lib/newItems";
-import { activeSources } from "@/lib/sourcesStore";
+import { revalidateFeed } from "@/lib/revalidateFeed";
+import { listSources } from "@/lib/sourcesStore";
+import { isOurWorkflow } from "@/lib/auth/githubOidc";
 import {
   pushStorageConfigured,
   getSeenIds,
   addSeenIds,
   getFilterStates,
-  saveFilterState,
+  saveFilterStates,
   getAllSubscriptions,
   removeSubscription,
 } from "@/lib/push";
 
 export const dynamic = "force-dynamic";
 
-function isAuthorized(req: NextRequest): boolean {
+/** Vercel's cron sends CRON_SECRET; the hourly workflow sends a token signed by GitHub. */
+async function isAuthorized(req: NextRequest): Promise<boolean> {
   const secret = process.env.CRON_SECRET;
-  if (!secret) return false;
-  const auth = req.headers.get("authorization");
-  if (auth === `Bearer ${secret}`) return true;
-  const url = new URL(req.url);
-  return url.searchParams.get("secret") === secret;
+  const token = req.headers.get("authorization")?.match(/^Bearer (.+)$/i)?.[1];
+  if (secret && (token === secret || new URL(req.url).searchParams.get("secret") === secret)) return true;
+  return token !== undefined && (await isOurWorkflow(token));
 }
 
 export async function GET(req: NextRequest) {
-  if (!isAuthorized(req)) {
+  if (!(await isAuthorized(req))) {
     return NextResponse.json({ error: "no autorizado" }, { status: 401 });
   }
   if (!pushStorageConfigured()) {
@@ -43,24 +44,39 @@ export async function GET(req: NextRequest) {
     vapidPrivate
   );
 
-  const sources = await activeSources();
-  const { items, failedSourceIds } = await getChangelog(sources);
+  const { sources: all, editable } = await listSources();
+  if (!editable) {
+    // Those are the built-in defaults, without the user's muted and paused sources.
+    return NextResponse.json({ error: "la base de datos no responde" }, { status: 503 });
+  }
+  const sources = all.filter((s) => !s.paused);
+  const startedAt = new Date();
+  const { items, failedSourceIds } = await getChangelog(sources, { fresh: true });
   const seenIds = await getSeenIds();
   // A source that failed keeps its old state, so the change is handled on the next good run.
   const readable = sources.filter((s) => !failedSourceIds.includes(s.id));
-  const changedFilter = sourcesWithChangedFilter(readable, await getFilterStates());
-  const { notify: newItems, silent } = splitUnseen(items, seenIds, changedFilter, new Date());
+  const { notify, silent } = splitUnseen(items, seenIds, {
+    muted: new Set(sources.filter((s) => s.notify === false).map((s) => s.id)),
+    changedFilter: sourcesWithChangedFilter(readable, await getFilterStates(), startedAt),
+  });
 
   // Seen first, state after: if this stops halfway, the next run silences them again.
   await addSeenIds(silent.map((i) => i.id));
-  for (const s of readable) {
-    if (s.kind === "github" && changedFilter.has(s.id)) {
-      await saveFilterState(s.id, s.includePrereleases ?? false);
-    }
-  }
+  // Claimed before sending: if two runs overlap, each release is announced by only one.
+  const claimed = await addSeenIds(notify.map((i) => i.id));
+  const newItems = notify.filter((i) => claimed.has(i.id));
+  await saveFilterStates(
+    readable.flatMap((s) =>
+      s.kind === "github" ? [{ sourceId: s.id, includePrereleases: s.includePrereleases ?? false }] : []
+    ),
+    startedAt
+  );
+
+  // The page has its own hourly cache: refresh it so what gets announced is already there.
+  if (newItems.length + silent.length > 0) revalidateFeed();
 
   if (newItems.length === 0) {
-    return NextResponse.json({ sent: false, newItems: 0 });
+    return NextResponse.json({ sent: false, newItems: 0, failedSources: failedSourceIds.length });
   }
 
   const bySource = new Map<string, number>();
@@ -98,7 +114,5 @@ export async function GET(req: NextRequest) {
     })
   );
 
-  await addSeenIds(items.map((i) => i.id));
-
-  return NextResponse.json({ sent: delivered > 0, newItems: newItems.length, delivered });
+  return NextResponse.json({ sent: delivered > 0, newItems: newItems.length, delivered, failedSources: failedSourceIds.length });
 }

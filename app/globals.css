@@ -920,3 +920,5 @@ html[data-sidebar="collapsed"] .user-meta { display: none; }
   box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
   transform: translateX(-50%);
 }
+
+.icon-btn.is-muted { color: var(--muted-foreground); opacity: 0.6; }

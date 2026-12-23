@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import {
   AlertTriangle,
+  Bell,
+  BellOff,
   Check,
   FileText,
   GitBranch,
@@ -144,13 +146,14 @@ export default function SourcesManager({
     setList((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
   }
 
-  const togglePaused = (s: SourceRecord) =>
+  /** Applies the change at once and undoes it if the server refuses. */
+  const patchNow = (s: SourceRecord, patch: { paused: boolean } | { notify: boolean }) =>
     run(s.id, async () => {
-      replace({ ...s, paused: !s.paused });
+      replace({ ...s, ...patch });
       try {
         const { source } = await api<{ source: SourceRecord }>(`/api/sources/${encodeURIComponent(s.id)}`, {
           method: "PATCH",
-          body: JSON.stringify({ paused: !s.paused }),
+          body: JSON.stringify(patch),
         });
         replace(source);
       } catch (err) {
@@ -291,11 +294,23 @@ export default function SourcesManager({
                 ) : (
                   editable && (
                     <div className="source-actions">
+                      {!s.paused && (
+                        <button
+                          className={`icon-btn${s.notify === false ? " is-muted" : ""}`}
+                          onClick={() => patchNow(s, { notify: s.notify === false })}
+                          disabled={busy}
+                          aria-pressed={s.notify !== false}
+                          title={s.notify === false ? "Sin avisos: activar" : "Con avisos: silenciar"}
+                          aria-label={`Avisos de ${s.label}`}
+                        >
+                          {s.notify === false ? <BellOff className="icon" /> : <Bell className="icon" />}
+                        </button>
+                      )}
                       <button
                         className="switch-btn"
                         role="switch"
                         aria-checked={!s.paused}
-                        onClick={() => togglePaused(s)}
+                        onClick={() => patchNow(s, { paused: !s.paused })}
                         disabled={busy}
                         title={s.paused ? "Reanudar" : "Pausar"}
                         aria-label={s.paused ? `Reanudar ${s.label}` : `Pausar ${s.label}`}
@@ -337,7 +352,8 @@ export default function SourcesManager({
 
       <p className="page-foot">
         GitHub: sigue los releases del repo, sin prereleases (canary, beta, rc…) salvo que las incluyas. RSS/Atom: pegá la URL del feed o de la página que lo enlaza. Los
-        cambios se ven en el feed enseguida; lo ya publicado por una fuente nueva no dispara avisos push.
+        cambios se ven en el feed enseguida; lo ya publicado por una fuente nueva no dispara avisos push. La
+        campana silencia los avisos de una fuente sin sacarla del feed.
       </p>
     </div>
   );

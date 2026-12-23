@@ -8,7 +8,7 @@ const HEX = /^#[0-9a-f]{6}$/i;
 
 type Ctx = { params: Promise<{ id: string }> };
 
-/** Body: any of { paused: boolean, label: string, color: "#rrggbb", includePrereleases: boolean (GitHub only) } */
+/** Body: any of { paused: boolean, label: string, color: "#rrggbb", notify: boolean, includePrereleases: boolean (GitHub only) } */
 export async function PATCH(request: Request, { params }: Ctx) {
   const denied = await guardApi(request);
   if (denied) return denied;
@@ -19,11 +19,13 @@ export async function PATCH(request: Request, { params }: Ctx) {
     label?: unknown;
     color?: unknown;
     includePrereleases?: unknown;
+    notify?: unknown;
   } | null;
   if (!body) return Response.json({ error: "Datos inválidos." }, { status: 400 });
 
-  const patch: { paused?: boolean; label?: string; color?: string; includePrereleases?: boolean } = {};
+  const patch: { paused?: boolean; label?: string; color?: string; includePrereleases?: boolean; notify?: boolean } = {};
   if (typeof body.paused === "boolean") patch.paused = body.paused;
+  if (typeof body.notify === "boolean") patch.notify = body.notify;
   if (typeof body.includePrereleases === "boolean") patch.includePrereleases = body.includePrereleases;
   if (typeof body.label === "string") {
     const label = body.label.trim().slice(0, 60);

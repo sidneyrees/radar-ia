@@ -85,7 +85,8 @@ quitar.
   canary, nightly, preview, alpha, beta, rc o dev como segmento separado. Se
   guarda como `includePrereleases` en `config`; si falta, vale apagada. Cambiarla
   no avisa releases viejos: el cron recuerda en `source_filter_state` con qué
-  opción corrió y, si cambió, marca como visto en silencio lo de más de 24 h.
+  opción corrió y, si cambió, marca como visto en silencio lo publicado antes de su
+  última corrida.
 - **Pausar** deja la fuente guardada pero fuera del feed, del cron y de los
   avisos. Al reanudarla, lo que publicó mientras estaba pausada puede llegar
   como aviso.
@@ -191,13 +192,18 @@ Lo único que tenés que crear vos (gratis, sin tarjeta):
 Con las 4 variables puestas en Vercel, redeploy. Entrá a la app y tocá
 "activar notificaciones" arriba a la derecha del header.
 
-**Por qué chequea 1 vez por día:** el cron nativo de Vercel (`vercel.json`)
-es gratis pero el plan Hobby lo limita a 1 corrida diaria -- más seguido
-pide plan Pro ($20/mes). El horario actual (13:00 UTC = 10am Argentina) se
-cambia editando `vercel.json`. Si en algún momento 1 vez por día se siente
-poco, la alternativa gratis es un GitHub Action en este mismo repo
-pegándole a `/api/cron/check` cada 1 hora en vez de depender del cron de
-Vercel -- no está armado todavía, es la primera mejora si hace falta.
+**Cada cuánto chequea:** cada hora entre las 8 y las 23 de Argentina, con un
+GitHub Action gratuito (`.github/workflows/check-releases.yml`; a la noche no
+avisa, junta todo para la mañana). Llama a `/api/cron/check` con un token que
+firma GitHub (OIDC), así que no hay que cargar ningún secreto: el endpoint solo
+acepta ese workflow, de este repo, en `main` (`lib/auth/githubOidc.ts`). El cron
+diario de Vercel (`vercel.json`, 13:00 UTC) queda de respaldo. Ojo: GitHub
+desactiva los workflows programados tras 60 días sin actividad en un repo
+público; se reactiva desde la pestaña Actions.
+
+**Silenciar una fuente:** la campana en Gestionar fuentes (`notify` en
+`config`; si falta, avisa). Sigue en el feed y, al reactivarla, no avisa lo que
+salió mientras estaba silenciada.
 
 **iPhone:** Apple exige que la PWA esté agregada a la pantalla de inicio
 (Compartir → Agregar a inicio) para que el push funcione -- no anda desde

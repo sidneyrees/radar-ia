@@ -33,8 +33,12 @@ export type Source = GithubSource | RssSource | MarkdownSource;
 
 export type SourceKind = Source["kind"];
 
-/** A source as stored: the fetch config plus whether it is paused. */
-export type SourceRecord = Source & { paused: boolean };
+/** A source as stored: the fetch config plus how the app treats it. */
+export type SourceRecord = Source & {
+  paused: boolean;
+  /** Push alerts. Missing means true: sources saved before this option existed keep alerting. */
+  notify?: boolean;
+};
 
 export type ReleaseItem = {
   id: string;

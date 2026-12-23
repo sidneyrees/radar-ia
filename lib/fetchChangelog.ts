@@ -67,7 +67,14 @@ export type SourceFetch = {
   truncated: boolean;
 };
 
-async function fetchGithubSource(source: GithubSource): Promise<SourceFetch> {
+/** The feed reads through an hourly cache; the cron needs what is out right now. */
+export type FetchOptions = { fresh?: boolean };
+
+function cachePolicy({ fresh }: FetchOptions): RequestInit {
+  return fresh ? { cache: "no-store" } : { next: { revalidate: 3600 } };
+}
+
+async function fetchGithubSource(source: GithubSource, options: FetchOptions): Promise<SourceFetch> {
   const headers: Record<string, string> = {
     Accept: "application/vnd.github+json",
     "User-Agent": "radar-ia-app",
@@ -80,7 +87,7 @@ async function fetchGithubSource(source: GithubSource): Promise<SourceFetch> {
   const fetchPage = async (page: number): Promise<GithubRelease[]> => {
     const res = await fetch(
       `${GITHUB_API}/repos/${source.owner}/${source.repo}/releases?per_page=${PAGE_SIZE}&page=${page}`,
-      { headers, next: { revalidate: 3600 } }
+      { headers, ...cachePolicy(options) }
     );
     if (!res.ok) throw new Error(`${source.id}: GitHub respondió ${res.status}`);
     return res.json();
@@ -164,7 +171,7 @@ function parseAtomItems(xml: string): RawItem[] {
   });
 }
 
-async function fetchRssSource(source: RssSource): Promise<ItemsAndNotes> {
+async function fetchRssSource(source: RssSource, options: FetchOptions): Promise<ItemsAndNotes> {
   const res = await fetch(source.url, {
     headers: { "User-Agent": "radar-ia-app" },
     next: { revalidate: 3600 },
@@ -238,7 +245,7 @@ function parseDatedBulletsMarkdown(md: string): RawItem[] {
   });
 }
 
-async function fetchMarkdownSource(source: MarkdownSource): Promise<ItemsAndNotes> {
+async function fetchMarkdownSource(source: MarkdownSource, options: FetchOptions): Promise<ItemsAndNotes> {
   const res = await fetch(source.url, {
     headers: { "User-Agent": "radar-ia-app" },
     next: { revalidate: 3600 },
@@ -274,15 +281,15 @@ async function fetchMarkdownSource(source: MarkdownSource): Promise<ItemsAndNote
   return { items, notes };
 }
 
-export async function fetchOneSource(source: Source): Promise<SourceFetch> {
-  if (source.kind === "github") return fetchGithubSource(source);
-  const fetched = await (source.kind === "rss" ? fetchRssSource(source) : fetchMarkdownSource(source));
+export async function fetchOneSource(source: Source, options: FetchOptions = {}): Promise<SourceFetch> {
+  if (source.kind === "github") return fetchGithubSource(source, options);
+  const fetched = await (source.kind === "rss" ? fetchRssSource(source, options) : fetchMarkdownSource(source, options));
   return { ...fetched, hiddenPrereleases: 0, onlyPrereleases: false, truncated: false };
 }
 
 /** Fetches the given sources (pass only the active ones) and merges them into one feed. */
-export async function getChangelog(sources: Source[]): Promise<ChangelogResult> {
-  const settled = await Promise.allSettled(sources.map(fetchOneSource));
+export async function getChangelog(sources: Source[], options: FetchOptions = {}): Promise<ChangelogResult> {
+  const settled = await Promise.allSettled(sources.map((s) => fetchOneSource(s, options)));
 
   const items: ReleaseItem[] = [];
   const failedSources: string[] = [];

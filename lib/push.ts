@@ -1,5 +1,6 @@
 import { getSql, dbConfigured } from "./db";
 import { withoutLegacyPosition } from "./itemIds";
+import type { FilterState } from "./newItems";
 
 export type PushSubscriptionJSON = {
   endpoint: string;
@@ -30,6 +31,7 @@ async function ensureTables(sql: any) {
       include_prereleases BOOLEAN NOT NULL
     )
   `;
+  await sql`ALTER TABLE source_filter_state ADD COLUMN IF NOT EXISTS checked_at TIMESTAMPTZ`;
 }
 
 export async function saveSubscription(sub: PushSubscriptionJSON): Promise<void> {
@@ -70,35 +72,47 @@ export async function getSeenIds(): Promise<Set<string>> {
   return new Set(rows.map((r) => withoutLegacyPosition(r.id)));
 }
 
-/** "Incluir prereleases" of each GitHub source as of the last cron run that could read it. */
-export async function getFilterStates(): Promise<Map<string, boolean>> {
+/** How the last cron run that could read each GitHub source left it. */
+export async function getFilterStates(): Promise<Map<string, FilterState>> {
   const sql = getSql();
   if (!sql) return new Map();
   await ensureTables(sql);
-  const rows = (await sql`SELECT source_id, include_prereleases FROM source_filter_state`) as Array<{
-    source_id: string;
-    include_prereleases: boolean;
-  }>;
-  return new Map(rows.map((r) => [r.source_id, r.include_prereleases]));
+  const rows = (await sql`
+    SELECT source_id, include_prereleases, checked_at::text AS checked_at FROM source_filter_state
+  `) as Array<{ source_id: string; include_prereleases: boolean; checked_at: string | null }>;
+  return new Map(
+    rows.map((r) => [
+      r.source_id,
+      { includePrereleases: r.include_prereleases, checkedAt: r.checked_at ? new Date(r.checked_at) : null },
+    ])
+  );
 }
 
-export async function saveFilterState(sourceId: string, includePrereleases: boolean): Promise<void> {
+export async function saveFilterStates(
+  states: Array<{ sourceId: string; includePrereleases: boolean }>,
+  checkedAt: Date
+): Promise<void> {
   const sql = getSql();
-  if (!sql) return;
-  await ensureTables(sql);
+  if (!sql || states.length === 0) return;
   await sql`
-    INSERT INTO source_filter_state (source_id, include_prereleases)
-    VALUES (${sourceId}, ${includePrereleases})
-    ON CONFLICT (source_id) DO UPDATE SET include_prereleases = EXCLUDED.include_prereleases
+    INSERT INTO source_filter_state (source_id, include_prereleases, checked_at)
+    SELECT id, inc, ${checkedAt.toISOString()}::timestamptz
+    FROM unnest(${states.map((s) => s.sourceId)}::text[], ${states.map((s) => s.includePrereleases)}::boolean[]) AS t(id, inc)
+    ON CONFLICT (source_id) DO UPDATE
+      SET include_prereleases = EXCLUDED.include_prereleases, checked_at = EXCLUDED.checked_at
   `;
 }
 
-export async function addSeenIds(ids: string[]): Promise<void> {
-  if (ids.length === 0) return;
+/**
+ * Marks items as already announced and returns the ids that were not marked before. Two runs at
+ * the same time (Vercel's cron and the hourly workflow) never get the same id.
+ */
+export async function addSeenIds(ids: string[]): Promise<Set<string>> {
   const sql = getSql();
-  if (!sql) return;
+  if (!sql || ids.length === 0) return new Set();
   await ensureTables(sql);
-  for (const id of ids) {
-    await sql`INSERT INTO seen_items (id) VALUES (${id}) ON CONFLICT DO NOTHING`;
-  }
+  const rows = (await sql`
+    INSERT INTO seen_items (id) SELECT DISTINCT unnest(${ids}::text[]) ON CONFLICT DO NOTHING RETURNING id
+  `) as Array<{ id: string }>;
+  return new Set(rows.map((r) => r.id));
 }
