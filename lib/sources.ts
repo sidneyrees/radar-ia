@@ -1,6 +1,11 @@
 import { Source } from "./types";
 
-export const SOURCES: Source[] = [
+/**
+ * Initial sources. Seeded into the `sources` table the first time it is created; after that the
+ * table (managed from the "Fuentes" screen) is the source of truth. Also the fallback when there
+ * is no DATABASE_URL.
+ */
+export const DEFAULT_SOURCES: Source[] = [
   { kind: "github", id: "openclaw", label: "OpenClaw", owner: "openclaw", repo: "openclaw", color: "#FF8A65" },
   { kind: "github", id: "paperclip", label: "PaperClip", owner: "paperclipai", repo: "paperclip", color: "#7FD99A" },
   { kind: "github", id: "hermes", label: "Hermes Agent", owner: "NousResearch", repo: "hermes-agent", color: "#8FA8FF" },

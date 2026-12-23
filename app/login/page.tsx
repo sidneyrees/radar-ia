@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { Radar } from "lucide-react";
-import { SOURCES } from "@/lib/sources";
 
 export const metadata: Metadata = { title: "Ingresar · Radar IA" };
 
@@ -32,13 +31,13 @@ export default async function LoginPage({
         <div className="login-pitch">
           <h1>Ingresá para seguir los lanzamientos de tu stack de IA.</h1>
           <ul>
-            <li>Releases de {SOURCES.length} herramientas en un solo feed</li>
+            <li>Releases de tus herramientas en un solo feed</li>
             <li>Lo que no leíste, marcado y contado por fuente</li>
             <li>Avisos push cuando sale algo nuevo</li>
           </ul>
         </div>
         <p className="login-foot">
-          Changelog tracker — {SOURCES.slice(0, 5).map((s) => s.label).join(", ")} y más.
+          Changelog tracker — GitHub releases y feeds RSS/Atom, con las fuentes que elijas.
         </p>
       </div>
 

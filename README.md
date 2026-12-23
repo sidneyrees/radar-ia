@@ -4,7 +4,7 @@ PWA chica que junta los releases de tu stack de IA en un solo feed, en vez de
 revisar cada changelog por separado. Instalable (Add to Home Screen), se
 actualiza sola cada hora.
 
-**Fuentes (10):**
+**Fuentes iniciales (10)** -- se gestionan desde la app (ver "Gestionar fuentes"):
 - **GitHub Releases API**: OpenClaw, PaperClip, Hermes Agent, Ollama, n8n,
   Kimi Code, Gemini CLI.
 - **RSS/Atom**: OpenAI (RSS oficial, filtrado a categoría "Product" -- es el
@@ -26,7 +26,7 @@ actualiza sola cada hora.
   real -- y ese tipo de parser se rompe apenas la rediseñan. No lo sumé por
   eso; si aparece un feed real, es el primer candidato.
 
-Ver "Sumar una fuente" para el detalle de cada tipo.
+Ver "Gestionar fuentes" y "Tipos de fuente" para el detalle.
 
 ## Stack
 
@@ -61,11 +61,40 @@ npm install
 npm run dev
 ```
 
-Abre `http://localhost:3000`.
+Abre `http://localhost:3000`. Para tener fuentes editables local, poné en
+`.env.local` un `DATABASE_URL` de una base que no sea la de producción (hay un
+proyecto Neon `radar-ia-dev` para esto). Sin `DATABASE_URL` la app usa las
+fuentes por defecto, de solo lectura.
 
-## Sumar una fuente
+## Gestionar fuentes
 
-Tres tipos, todos en `lib/sources.ts`:
+Pantalla **Gestionar fuentes** (barra lateral, o "Fuentes" en la barra de
+abajo en el celular): agregar, pausar/reanudar, renombrar/cambiar color y
+quitar.
+
+- Viven en la tabla `sources` de Neon (`lib/sourcesStore.ts`). La primera vez
+  que la tabla no existe se crea y se siembra con `DEFAULT_SOURCES`
+  (`lib/sources.ts`); después la tabla manda (borrar todo no las trae de vuelta).
+- **Agregar** acepta dos tipos: GitHub (`owner/repo` o URL del repo; tiene que
+  tener Releases) y RSS/Atom (URL del feed, o de una página que lo enlace con
+  `<link rel="alternate">`). Se prueba antes de guardar (`/api/sources/preview`)
+  y lo que la fuente ya publicó se marca como visto, para que el push del día
+  siguiente no lo anuncie como nuevo.
+- **Pausar** deja la fuente guardada pero fuera del feed, del cron y de los
+  avisos. Al reanudarla, lo que publicó mientras estaba pausada puede llegar
+  como aviso.
+- Cada cambio revalida `/` y `/api/changelog`: se ve enseguida.
+- API: `GET/POST /api/sources`, `PATCH/DELETE /api/sources/:id`. Exige sesión
+  (el proxy y además la ruta) y `Origin` del mismo sitio en escrituras.
+- `markdown` y `categoryFilter` no se cargan desde la pantalla: son para casos
+  puntuales y se definen a mano (abajo).
+
+## Tipos de fuente (detalle)
+
+Los tres tipos que entiende `lib/fetchChangelog.ts`. En la tabla `sources`,
+`id`, `kind`, `label` y `color` son columnas y el resto va en `config` (JSONB):
+para un caso que la pantalla no cubre (markdown, `categoryFilter`), insertá la
+fila a mano con esa forma.
 
 - **`kind: "github"`** -- un repo público con Releases. Agregá `owner`,
   `repo` (los de `github.com/<owner>/<repo>`) y un color. Nada más.

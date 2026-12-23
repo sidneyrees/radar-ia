@@ -1,4 +1,4 @@
-import type { GoogleAuthEnv, GoogleAuthOptions } from "./googleSession";
+import { isSameOriginOrSafe, sessionFromRequest, type GoogleAuthEnv, type GoogleAuthOptions } from "./googleSession";
 
 /**
  * Google sign-in for Radar IA. `googleSession.ts` is a verbatim copy of the module shared by
@@ -21,4 +21,16 @@ export function authEnv(): GoogleAuthEnv {
     ADMIN_EMAILS: process.env.ADMIN_EMAILS,
     SESSION_TTL_SECONDS: process.env.SESSION_TTL_SECONDS,
   };
+}
+
+/**
+ * Guard for API writes. The proxy already requires a session for /api/*; this re-checks it in the
+ * route (defense in depth) and requires a same-origin Origin header on non-GET requests (CSRF).
+ * Returns an error Response, or null when the request may proceed.
+ */
+export async function guardApi(request: Request): Promise<Response | null> {
+  const user = await sessionFromRequest(request, authEnv(), RADAR_SESSION);
+  if (!user) return Response.json({ error: "unauthorized" }, { status: 401 });
+  if (!isSameOriginOrSafe(request)) return Response.json({ error: "forbidden" }, { status: 403 });
+  return null;
 }

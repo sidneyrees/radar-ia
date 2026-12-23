@@ -29,6 +29,11 @@ export type MarkdownSource = {
 
 export type Source = GithubSource | RssSource | MarkdownSource;
 
+export type SourceKind = Source["kind"];
+
+/** A source as stored: the fetch config plus whether it is paused. */
+export type SourceRecord = Source & { paused: boolean };
+
 export type ReleaseItem = {
   id: string;
   sourceId: string;

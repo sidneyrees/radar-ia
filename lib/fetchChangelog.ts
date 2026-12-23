@@ -1,4 +1,3 @@
-import { SOURCES } from "./sources";
 import {
   ReleaseItem,
   ChangelogResult,
@@ -10,7 +9,7 @@ import {
 
 const RELEASES_PER_SOURCE = 5;
 const GITHUB_API = "https://api.github.com";
-const MAX_AGE_MONTHS = 3;
+export const MAX_AGE_MONTHS = 3;
 
 function stripMarkdown(md: string, maxLen = 220): string {
   const text = md
@@ -113,7 +112,7 @@ function extractAllTags(block: string, tag: string): string[] {
 }
 
 function parseRssItems(xml: string): RawItem[] {
-  const blocks = xml.match(/<item>[\s\S]*?<\/item>/g) || [];
+  const blocks = xml.match(/<item\b[^>]*>[\s\S]*?<\/item>/g) || [];
   return blocks.map((block) => ({
     title: extractTag(block, "title"),
     link: extractTag(block, "link"),
@@ -124,7 +123,7 @@ function parseRssItems(xml: string): RawItem[] {
 }
 
 function parseAtomItems(xml: string): RawItem[] {
-  const blocks = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+  const blocks = xml.match(/<entry\b[^>]*>[\s\S]*?<\/entry>/g) || [];
   return blocks.map((block) => {
     const linkMatch =
       block.match(/<link\b[^>]*\brel="alternate"[^>]*\bhref="([^"]*)"/) ||
@@ -239,14 +238,15 @@ async function fetchMarkdownSource(source: MarkdownSource): Promise<ReleaseItem[
   });
 }
 
-function fetchOneSource(source: Source): Promise<ReleaseItem[]> {
+export function fetchOneSource(source: Source): Promise<ReleaseItem[]> {
   if (source.kind === "github") return fetchGithubSource(source);
   if (source.kind === "rss") return fetchRssSource(source);
   return fetchMarkdownSource(source);
 }
 
-export async function getChangelog(): Promise<ChangelogResult> {
-  const settled = await Promise.allSettled(SOURCES.map(fetchOneSource));
+/** Fetches the given sources (pass only the active ones) and merges them into one feed. */
+export async function getChangelog(sources: Source[]): Promise<ChangelogResult> {
+  const settled = await Promise.allSettled(sources.map(fetchOneSource));
 
   const items: ReleaseItem[] = [];
   const failedSources: string[] = [];
@@ -255,7 +255,7 @@ export async function getChangelog(): Promise<ChangelogResult> {
     if (result.status === "fulfilled") {
       items.push(...result.value);
     } else {
-      failedSources.push(SOURCES[i].label);
+      failedSources.push(sources[i].label);
     }
   });
 

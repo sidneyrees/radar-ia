@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import webpush from "web-push";
 import { getChangelog } from "@/lib/fetchChangelog";
+import { activeSources } from "@/lib/sourcesStore";
 import {
   pushStorageConfigured,
   getSeenIds,
@@ -25,7 +26,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "no autorizado" }, { status: 401 });
   }
   if (!pushStorageConfigured()) {
-    return NextResponse.json({ error: "Upstash no configurado" }, { status: 500 });
+    return NextResponse.json({ error: "Neon no configurado" }, { status: 500 });
   }
 
   const vapidPublic = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
@@ -39,7 +40,7 @@ export async function GET(req: NextRequest) {
     vapidPrivate
   );
 
-  const { items } = await getChangelog();
+  const { items } = await getChangelog(await activeSources());
   const seenIds = await getSeenIds();
   const newItems = items.filter((i) => !seenIds.has(i.id));
 

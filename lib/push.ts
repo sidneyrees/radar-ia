@@ -1,18 +1,12 @@
-import { neon } from "@neondatabase/serverless";
+import { getSql, dbConfigured } from "./db";
 
 export type PushSubscriptionJSON = {
   endpoint: string;
   keys: { p256dh: string; auth: string };
 };
 
-function getSql() {
-  const url = process.env.DATABASE_URL;
-  if (!url) return null;
-  return neon(url);
-}
-
 export function pushStorageConfigured(): boolean {
-  return !!process.env.DATABASE_URL;
+  return dbConfigured();
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

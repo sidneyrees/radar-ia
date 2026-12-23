@@ -1,13 +1,20 @@
 import { getChangelog } from "@/lib/fetchChangelog";
-import { SOURCES } from "@/lib/sources";
+import { listSources } from "@/lib/sourcesStore";
 import RadarApp from "./radar-app";
 
 export const revalidate = 3600;
 
 export default async function Home() {
-  const { items, failedSources, fetchedAt } = await getChangelog();
+  const { sources, editable } = await listSources();
+  const { items, failedSources, fetchedAt } = await getChangelog(sources.filter((s) => !s.paused));
 
   return (
-    <RadarApp items={items} sources={SOURCES} failedSources={failedSources} fetchedAt={fetchedAt} />
+    <RadarApp
+      items={items}
+      sources={sources}
+      sourcesEditable={editable}
+      failedSources={failedSources}
+      fetchedAt={fetchedAt}
+    />
   );
 }

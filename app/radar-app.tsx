@@ -14,13 +14,16 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
+  SlidersHorizontal,
   Sun,
   X,
 } from "lucide-react";
-import { ReleaseItem, Source } from "@/lib/types";
+import { useRouter } from "next/navigation";
+import { ReleaseItem, SourceRecord } from "@/lib/types";
 import { relativeDate } from "@/lib/formatDate";
 import { pushLabel, pushTitle, usePush, type PushStatus } from "./push-subscribe";
 import UserMenu, { type SessionUser } from "./user-menu";
+import SourcesManager from "./sources-manager";
 
 const READ_KEY = "radar-ia:read";
 const THEME_KEY = "radar_theme";
@@ -28,7 +31,7 @@ const SIDEBAR_KEY = "radar_sidebar";
 const TICKER_KEY = "radar_ticker";
 const DAY = 24 * 60 * 60 * 1000;
 
-type View = "all" | "unread";
+type View = "all" | "unread" | "sources";
 
 function loadReadIds(): Set<string> {
   try {
@@ -75,12 +78,14 @@ function NavBadge({ count, className }: { count: number; className?: string }) {
 
 export default function RadarApp({
   items,
-  sources,
+  sources: allSources,
+  sourcesEditable,
   failedSources,
   fetchedAt,
 }: {
   items: ReleaseItem[];
-  sources: Source[];
+  sources: SourceRecord[];
+  sourcesEditable: boolean;
   failedSources: string[];
   fetchedAt: string;
 }) {
@@ -95,6 +100,9 @@ export default function RadarApp({
   const [tickerPaused, setTickerPaused] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
   const push = usePush();
+  const router = useRouter();
+  // Paused sources only show up in the manager; feed, sidebar and filters use the active ones.
+  const sources = useMemo(() => allSources.filter((s) => !s.paused), [allSources]);
 
   // La página es ISR y el proxy ya exige sesión; esto trae el usuario para el menú y,
   // si la sesión venció mientras la app estaba abierta (o servida desde el SW), vuelve al login.
@@ -180,12 +188,13 @@ export default function RadarApp({
 
   const filtered = items.filter(
     (i) =>
-      (source === "all" || i.sourceId === source) && (view === "all" || !readIds.has(i.id))
+      (source === "all" || i.sourceId === source) && (view !== "unread" || !readIds.has(i.id))
   );
   const unreadInView = filtered.filter((i) => !readIds.has(i.id));
   const activeSource = sources.find((s) => s.id === source);
   const sourceColor = (id: string) => sources.find((s) => s.id === id)?.color;
-  const title = view === "unread" ? "Sin leer" : "Feed";
+  const title = view === "unread" ? "Sin leer" : view === "sources" ? "Fuentes" : "Feed";
+  const feedView: View = view === "sources" ? "all" : view;
 
   // Ticker: lo de los últimos 14 días; si no hay nada, los 8 más recientes.
   const tickerItems = useMemo(() => {
@@ -249,7 +258,7 @@ export default function RadarApp({
                     <button
                       key={s.id}
                       className={`nav-item${source === s.id ? " active" : ""}`}
-                      onClick={() => go(view, s.id)}
+                      onClick={() => go(feedView, s.id)}
                       title={s.label}
                     >
                       <span className="nav-icon-wrap">
@@ -265,6 +274,16 @@ export default function RadarApp({
                     </button>
                   );
                 })}
+                <button
+                  className={`nav-item${view === "sources" ? " active" : ""}`}
+                  onClick={() => go("sources")}
+                  title="Gestionar fuentes"
+                >
+                  <span className="nav-icon-wrap">
+                    <SlidersHorizontal className="icon" />
+                  </span>
+                  <span className="label">Gestionar fuentes</span>
+                </button>
               </div>
             </div>
           </nav>
@@ -297,7 +316,7 @@ export default function RadarApp({
                 <span aria-hidden="true">/</span>
                 {activeSource ? (
                   <>
-                    <button onClick={() => go(view)}>{title}</button>
+                    <button onClick={() => go(feedView)}>{title}</button>
                     <span aria-hidden="true">/</span>
                     <span className="current">{activeSource.label}</span>
                   </>
@@ -326,6 +345,14 @@ export default function RadarApp({
         </header>
 
         <main className="main">
+          {view === "sources" ? (
+            <SourcesManager
+              sources={allSources}
+              editable={sourcesEditable}
+              items={items}
+              onChanged={() => router.refresh()}
+            />
+          ) : (
           <div className="page">
             <div className="page-header">
               <div className="page-header-row">
@@ -468,9 +495,11 @@ export default function RadarApp({
 
             <p className="page-foot">
               Fuentes rastreadas: {sources.map((s) => s.label).join(" · ")}. Se actualiza cada hora;
-              lo de más de 3 meses se descarta. Para sumar una fuente, editá <code>lib/sources.ts</code>.
+              lo de más de 3 meses se descarta. Para sumar, pausar o quitar fuentes, andá a{" "}
+              <button className="link" onClick={() => go("sources")}>Gestionar fuentes</button>.
             </p>
           </div>
+          )}
         </main>
 
         {tickerOn && tickerItems.length > 0 && (
@@ -540,14 +569,8 @@ export default function RadarApp({
           <NavBadge count={stats.unreadAll} />
           Sin leer
         </button>
-        <button
-          className={filtersOpen || activeSource ? "active" : ""}
-          onClick={() => {
-            setFiltersOpen(true);
-            window.scrollTo({ top: 0, behavior: "smooth" });
-          }}
-        >
-          <Filter className="icon-5" />
+        <button className={view === "sources" ? "active" : ""} onClick={() => go("sources")}>
+          <SlidersHorizontal className="icon-5" />
           Fuentes
         </button>
       </nav>
