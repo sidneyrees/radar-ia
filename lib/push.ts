@@ -1,4 +1,5 @@
 import { getSql, dbConfigured } from "./db";
+import { withoutLegacyPosition } from "./itemIds";
 
 export type PushSubscriptionJSON = {
   endpoint: string;
@@ -66,7 +67,7 @@ export async function getSeenIds(): Promise<Set<string>> {
   if (!sql) return new Set();
   await ensureTables(sql);
   const rows = (await sql`SELECT id FROM seen_items`) as Array<{ id: string }>;
-  return new Set(rows.map((r) => r.id));
+  return new Set(rows.map((r) => withoutLegacyPosition(r.id)));
 }
 
 /** "Incluir prereleases" of each GitHub source as of the last cron run that could read it. */

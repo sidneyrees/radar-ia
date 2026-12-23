@@ -95,10 +95,21 @@ quitar.
 - `markdown` y `categoryFilter` no se cargan desde la pantalla: son para casos
   puntuales y se definen a mano (abajo).
 
+## Leído y notas
+
+- **Leído** se guarda por cuenta en `read_items` (Neon) y se comparte entre
+  dispositivos. Cada navegador guarda además una copia y una cola de cambios
+  (`app/use-read-state.ts`): sin conexión sigue andando y sincroniza al volver.
+  La primera vez sube lo que ese navegador ya tenía leído.
+- **Notas**: un clic abre el panel con las notas completas (`/api/notes`);
+  Ctrl/Cmd + clic abre el original. El HTML de terceros se descarta.
+
 ## Tests y lint
 
 `npm test` (runner de Node, sin dependencias; necesita Node 22.18 o más) y
-`npm run lint` (ESLint).
+`npm run lint` (ESLint). GitHub Actions corre las dos cosas y el build en cada
+push (`.github/workflows/ci.yml`); avisa si algo falla, pero no frena el deploy de
+Vercel.
 
 ## Tipos de fuente (detalle)
 

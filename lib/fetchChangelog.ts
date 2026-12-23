@@ -14,6 +14,8 @@ import {
   publishedAt,
   type GithubRelease,
 } from "./githubReleases";
+import { decodeEntities, feedHtmlToMarkdown } from "./feedHtml";
+import { datedItemIds } from "./itemIds";
 
 const GITHUB_API = "https://api.github.com";
 export const MAX_AGE_MONTHS = 3;
@@ -28,6 +30,8 @@ export function feedCutoff(): Date {
 function stripMarkdown(md: string, maxLen = 220): string {
   const text = md
     .replace(/```[\s\S]*?```/g, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(/<\/?[a-z][^>]*>/gi, " ")
     .replace(/!\[[^\]]*]\([^)]*\)/g, " ")
     .replace(/\[([^\]]+)]\([^)]*\)/g, "$1")
     .replace(/^#{1,6}\s+/gm, "")
@@ -36,15 +40,6 @@ function stripMarkdown(md: string, maxLen = 220): string {
     .replace(/\s+/g, " ")
     .trim();
   return text.length > maxLen ? text.slice(0, maxLen).trim() + "…" : text;
-}
-
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&");
 }
 
 function stripHtml(text: string, maxLen = 220): string {
@@ -62,6 +57,8 @@ function extractVersion(title: string): string | null {
 
 export type SourceFetch = {
   items: ReleaseItem[];
+  /** Full notes by item id, as Markdown. Kept out of the items: the page only needs excerpts. */
+  notes: Record<string, string>;
   /** Prereleases left out by the source's filter, within the feed window. Always 0 for non-GitHub. */
   hiddenPrereleases: number;
   /** The repo has releases, but the filter left none. */
@@ -109,6 +106,7 @@ async function fetchGithubSource(source: GithubSource): Promise<SourceFetch> {
     })),
     hiddenPrereleases: hidden.filter((r) => new Date(publishedAt(r)) >= cutoff).length,
     onlyPrereleases: releases.length === 0 && hidden.length > 0,
+    notes: Object.fromEntries(releases.map((r) => [`${source.id}-${r.id}`, r.body ?? ""])),
     truncated,
   };
 }
@@ -119,7 +117,11 @@ type RawItem = {
   pubDate: string;
   description: string;
   categories: string[];
+  /** Full text as Markdown. */
+  notes: string;
 };
+
+type ItemsAndNotes = Pick<SourceFetch, "items" | "notes">;
 
 function extractTag(block: string, tag: string): string {
   const re = new RegExp(`<${tag}\\b[^>]*>(?:<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>|([\\s\\S]*?))<\\/${tag}>`);
@@ -141,6 +143,7 @@ function parseRssItems(xml: string): RawItem[] {
     pubDate: extractTag(block, "pubDate"),
     description: extractTag(block, "description"),
     categories: extractAllTags(block, "category"),
+    notes: feedHtmlToMarkdown(extractTag(block, "description")),
   }));
 }
 
@@ -156,11 +159,12 @@ function parseAtomItems(xml: string): RawItem[] {
       pubDate: extractTag(block, "updated"),
       description: extractTag(block, "content"),
       categories: [],
+      notes: feedHtmlToMarkdown(extractTag(block, "content")),
     };
   });
 }
 
-async function fetchRssSource(source: RssSource): Promise<ReleaseItem[]> {
+async function fetchRssSource(source: RssSource): Promise<ItemsAndNotes> {
   const res = await fetch(source.url, {
     headers: { "User-Agent": "radar-ia-app" },
     next: { revalidate: 3600 },
@@ -178,10 +182,13 @@ async function fetchRssSource(source: RssSource): Promise<ReleaseItem[]> {
     ? rawItems.filter((it) => it.categories.some((c) => filter.includes(c.toLowerCase())))
     : rawItems;
 
-  return filtered.slice(0, RELEASES_PER_SOURCE).map((it) => {
+  const notes: Record<string, string> = {};
+  const items = filtered.slice(0, RELEASES_PER_SOURCE).map((it) => {
     const published = it.pubDate ? new Date(it.pubDate) : new Date();
+    const id = `${source.id}-${it.link || it.title}`;
+    notes[id] = it.notes;
     return {
-      id: `${source.id}-${it.link || it.title}`,
+      id,
       sourceId: source.id,
       sourceLabel: source.label,
       sourceColor: source.color,
@@ -192,6 +199,7 @@ async function fetchRssSource(source: RssSource): Promise<ReleaseItem[]> {
       excerpt: it.description ? stripHtml(it.description) : "Sin descripción publicada.",
     };
   });
+  return { items, notes };
 }
 
 function slugifyDateHeading(dateLine: string): string {
@@ -225,11 +233,12 @@ function parseDatedBulletsMarkdown(md: string): RawItem[] {
       pubDate: isNaN(date.getTime()) ? "" : date.toISOString(),
       description: stripMarkdown(bullets.join(" ")),
       categories: [],
+      notes: body.trim(),
     };
   });
 }
 
-async function fetchMarkdownSource(source: MarkdownSource): Promise<ReleaseItem[]> {
+async function fetchMarkdownSource(source: MarkdownSource): Promise<ItemsAndNotes> {
   const res = await fetch(source.url, {
     headers: { "User-Agent": "radar-ia-app" },
     next: { revalidate: 3600 },
@@ -242,12 +251,16 @@ async function fetchMarkdownSource(source: MarkdownSource): Promise<ReleaseItem[
   const md = await res.text();
   const rawItems =
     source.format === "dated-bullets" ? parseDatedBulletsMarkdown(md) : [];
+  const ids = datedItemIds(source.id, rawItems.map((it) => it.pubDate || it.title));
 
-  return rawItems.slice(0, RELEASES_PER_SOURCE).map((it, idx) => {
+  const notes: Record<string, string> = {};
+  const items = rawItems.slice(0, RELEASES_PER_SOURCE).map((it, idx) => {
     const published = it.pubDate ? new Date(it.pubDate) : new Date();
     const anchorSource = rawItems[idx].pubDate ? published.toDateString() : "";
+    const id = ids[idx];
+    notes[id] = it.notes;
     return {
-      id: `${source.id}-${published.toISOString()}-${idx}`,
+      id,
       sourceId: source.id,
       sourceLabel: source.label,
       sourceColor: source.color,
@@ -258,12 +271,13 @@ async function fetchMarkdownSource(source: MarkdownSource): Promise<ReleaseItem[
       excerpt: it.description || "Sin descripción publicada.",
     };
   });
+  return { items, notes };
 }
 
 export async function fetchOneSource(source: Source): Promise<SourceFetch> {
   if (source.kind === "github") return fetchGithubSource(source);
-  const items = await (source.kind === "rss" ? fetchRssSource(source) : fetchMarkdownSource(source));
-  return { items, hiddenPrereleases: 0, onlyPrereleases: false, truncated: false };
+  const fetched = await (source.kind === "rss" ? fetchRssSource(source) : fetchMarkdownSource(source));
+  return { ...fetched, hiddenPrereleases: 0, onlyPrereleases: false, truncated: false };
 }
 
 /** Fetches the given sources (pass only the active ones) and merges them into one feed. */

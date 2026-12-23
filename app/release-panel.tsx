@@ -1,0 +1,119 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import dynamic from "next/dynamic";
+import { Check, ExternalLink, Loader2, Undo2, X } from "lucide-react";
+import type { ReleaseItem } from "@/lib/types";
+import { relativeDate } from "@/lib/formatDate";
+
+const Notes = dynamic(() => import("./notes"), { ssr: false, loading: () => <Loading /> });
+
+function Loading() {
+  return (
+    <p className="panel-loading" role="status">
+      <Loader2 className="icon spin" /> Cargando notas…
+    </p>
+  );
+}
+
+/** Notas completas de un lanzamiento. Montar con key={item.id}. */
+export default function ReleasePanel({
+  item,
+  color,
+  isRead,
+  onToggleRead,
+  onClose,
+}: {
+  item: ReleaseItem;
+  color: string;
+  isRead: boolean;
+  onToggleRead: () => void;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [notes, setNotes] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const el = dialog.current;
+    el?.showModal();
+    return () => el?.close();
+  }, []);
+
+  useEffect(() => {
+    const abort = new AbortController();
+    fetch(`/api/notes?${new URLSearchParams({ source: item.sourceId, item: item.id })}`, {
+      credentials: "same-origin",
+      signal: abort.signal,
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (res.ok) setNotes(data.notes);
+        else setError(data.error || "No se pudieron cargar las notas.");
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setError("No se pudieron cargar las notas. Revisá la conexión.");
+      });
+    return () => abort.abort();
+  }, [item.sourceId, item.id]);
+
+  return (
+    <dialog
+      ref={dialog}
+      className="panel"
+      aria-labelledby="panel-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        onClose();
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <div className="panel-inner">
+        <header className="panel-head">
+          <div className="release-meta">
+            <span className="source">
+              <span className="dot" style={{ background: color }} aria-hidden="true" />
+              {item.sourceLabel}
+            </span>
+            {item.version && <span className="badge badge-sm badge-outline badge-mono">{item.version}</span>}
+            <span className="readout">{relativeDate(item.publishedAt)}</span>
+            <button className="icon-btn panel-close" onClick={onClose} aria-label="Cerrar" title="Cerrar">
+              <X className="icon" />
+            </button>
+          </div>
+          <h2 id="panel-title" className="panel-title">
+            {item.title}
+          </h2>
+        </header>
+
+        <div className="panel-body">
+          {error ? (
+            <>
+              <p className="panel-error" role="alert">{error}</p>
+              <p>{item.excerpt}</p>
+            </>
+          ) : notes === null ? (
+            <Loading />
+          ) : notes.trim() ? (
+            <Notes markdown={notes} baseUrl={item.url} />
+          ) : (
+            <p className="panel-loading">Sin descripción publicada.</p>
+          )}
+        </div>
+
+        <footer className="panel-foot">
+          <button className="btn btn-outline btn-sm" onClick={onToggleRead}>
+            {isRead ? <Undo2 className="icon" /> : <Check className="icon" />}
+            {isRead ? "Marcar como no leído" : "Marcar como leído"}
+          </button>
+          <a className="btn btn-default btn-sm" href={item.url} target="_blank" rel="noopener noreferrer">
+            Ver original
+            <ExternalLink className="icon" />
+          </a>
+        </footer>
+      </div>
+    </dialog>
+  );
+}

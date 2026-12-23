@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Bell,
   BellOff,
+  Check,
   CheckCheck,
   ChevronDown,
   Filter,
@@ -16,6 +17,7 @@ import {
   Radar,
   SlidersHorizontal,
   Sun,
+  Undo2,
   X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -24,32 +26,16 @@ import { relativeDate } from "@/lib/formatDate";
 import { pushLabel, pushTitle, usePush, type PushStatus } from "./push-subscribe";
 import UserMenu, { type SessionUser } from "./user-menu";
 import SourcesManager from "./sources-manager";
+import ReleasePanel from "./release-panel";
+import { useReadState } from "./use-read-state";
 
-const READ_KEY = "radar-ia:read";
 const THEME_KEY = "radar_theme";
 const SIDEBAR_KEY = "radar_sidebar";
 const TICKER_KEY = "radar_ticker";
 const DAY = 24 * 60 * 60 * 1000;
+const UNDO_MS = 8000;
 
 type View = "all" | "unread" | "sources";
-
-function loadReadIds(): Set<string> {
-  try {
-    const raw = window.localStorage.getItem(READ_KEY);
-    return raw ? new Set(JSON.parse(raw)) : new Set();
-  } catch {
-    return new Set();
-  }
-}
-
-function saveReadIds(ids: Set<string>) {
-  try {
-    window.localStorage.setItem(READ_KEY, JSON.stringify([...ids]));
-  } catch {
-    // localStorage puede fallar (modo privado, cuota llena) -- no rompe la app,
-    // solo no persiste entre visitas.
-  }
-}
 
 function store(key: string, value: string) {
   try {
@@ -93,7 +79,10 @@ export default function RadarApp({
 }) {
   const [view, setView] = useState<View>("all");
   const [source, setSource] = useState<string>("all");
-  const [readIds, setReadIds] = useState<Set<string>>(new Set());
+  const { readIds, mark } = useReadState();
+  const [openItem, setOpenItem] = useState<ReleaseItem | null>(null);
+  /** Lo último marcado en bloque, mientras se puede deshacer. */
+  const [undoIds, setUndoIds] = useState<string[] | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
@@ -123,7 +112,6 @@ export default function RadarApp({
   }, []);
 
   useEffect(() => {
-    setReadIds(loadReadIds());
     const html = document.documentElement;
     setDark(html.classList.contains("dark"));
     setCollapsed(html.getAttribute("data-sidebar") === "collapsed");
@@ -134,14 +122,37 @@ export default function RadarApp({
     }
   }, []);
 
-  const markRead = useCallback((ids: string[]) => {
-    setReadIds((prev) => {
-      const next = new Set(prev);
-      ids.forEach((id) => next.add(id));
-      saveReadIds(next);
-      return next;
-    });
+  useEffect(() => {
+    if (!undoIds) return;
+    const timer = window.setTimeout(() => setUndoIds(null), UNDO_MS);
+    return () => window.clearTimeout(timer);
+  }, [undoIds]);
+
+  // El panel ocupa una entrada del historial: en el celular, "atrás" lo cierra en vez de salir.
+  useEffect(() => {
+    const onPop = () => setOpenItem(null);
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
   }, []);
+
+  const closePanel = useCallback(() => {
+    if (window.history.state?.radarPanel) window.history.back();
+    else setOpenItem(null);
+  }, []);
+
+  /** Clic normal abre el panel; Ctrl/Cmd/Shift + clic sigue abriendo el original. */
+  function openRelease(e: React.MouseEvent, item: ReleaseItem) {
+    mark([item.id], true);
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    window.history.pushState({ ...window.history.state, radarPanel: true }, "");
+    setOpenItem(item);
+  }
+
+  function markAllRead(ids: string[]) {
+    mark(ids, true);
+    setUndoIds(ids);
+  }
 
   function toggleTheme() {
     const next = !dark;
@@ -375,11 +386,11 @@ export default function RadarApp({
                 <div className="page-actions">
                   <button
                     className="btn btn-outline btn-sm"
-                    onClick={() => markRead(filtered.map((i) => i.id))}
+                    onClick={() => markAllRead(unreadInView.map((i) => i.id))}
                     disabled={unreadInView.length === 0}
                   >
                     <CheckCheck className="icon" />
-                    Marcar como leído
+                    Marcar todo como leído
                   </button>
                 </div>
               </div>
@@ -461,13 +472,13 @@ export default function RadarApp({
                 {filtered.map((item) => {
                   const isRead = readIds.has(item.id);
                   return (
+                    <div key={item.id} className="release-wrap">
                     <a
-                      key={item.id}
                       className={`release${isRead ? " is-read" : ""}`}
                       href={item.url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      onClick={() => markRead([item.id])}
+                      onClick={(e) => openRelease(e, item)}
                     >
                       <div className="release-meta">
                         <span className="source">
@@ -491,6 +502,15 @@ export default function RadarApp({
                       </h2>
                       {item.excerpt && <p className="release-excerpt">{item.excerpt}</p>}
                     </a>
+                    <button
+                      className="icon-btn release-toggle"
+                      onClick={() => mark([item.id], !isRead)}
+                      title={isRead ? "Marcar como no leído" : "Marcar como leído"}
+                      aria-label={`Marcar como ${isRead ? "no leído" : "leído"}: ${item.sourceLabel} ${item.title}`}
+                    >
+                      {isRead ? <Undo2 className="icon-3-5" /> : <Check className="icon-3-5" />}
+                    </button>
+                    </div>
                   );
                 })}
               </div>
@@ -535,7 +555,7 @@ export default function RadarApp({
                         href={item.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        onClick={() => markRead([item.id])}
+                        onClick={(e) => openRelease(e, item)}
                         aria-hidden={copy === 1 ? true : undefined}
                         tabIndex={copy === 1 ? -1 : undefined}
                       >
@@ -560,6 +580,35 @@ export default function RadarApp({
           </div>
         )}
       </div>
+
+      {openItem && (
+        <ReleasePanel
+          key={openItem.id}
+          item={openItem}
+          color={sourceColor(openItem.sourceId) ?? openItem.sourceColor}
+          isRead={readIds.has(openItem.id)}
+          onToggleRead={() => mark([openItem.id], !readIds.has(openItem.id))}
+          onClose={closePanel}
+        />
+      )}
+
+      {undoIds && (
+        <div className="toast" role="status">
+          <span>
+            {undoIds.length} marcado{undoIds.length === 1 ? "" : "s"} como leído{undoIds.length === 1 ? "" : "s"}
+          </span>
+          <button
+            className="btn btn-outline btn-sm"
+            onClick={() => {
+              mark(undoIds, false);
+              setUndoIds(null);
+            }}
+          >
+            <Undo2 className="icon" />
+            Deshacer
+          </button>
+        </div>
+      )}
 
       {/* Mobile: bottom tab bar */}
       <nav className="bottomnav" aria-label="Navegación principal">
