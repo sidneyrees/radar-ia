@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { SUMMARY_SCHEMA, parseSummary, supportsFallbacks } from "../lib/summary.ts";
+import { SUMMARY_SCHEMA, parseSummary } from "../lib/summary.ts";
 
 const valid = { overview: "Trae X.", breaking: ["Se quitó `--old`."], highlights: ["Más rápido."] };
 
@@ -27,9 +27,4 @@ test("rejects cut, empty or wrongly shaped output", () => {
 test("the schema requires every property and allows no other", () => {
   assert.deepEqual(SUMMARY_SCHEMA.required, Object.keys(SUMMARY_SCHEMA.properties));
   assert.equal(SUMMARY_SCHEMA.additionalProperties, false);
-});
-
-test("Haiku is called without fallbacks", () => {
-  assert.equal(supportsFallbacks("claude-haiku-5-5"), false);
-  assert.equal(supportsFallbacks("claude-opus-5-6"), true);
 });

@@ -8,8 +8,8 @@ export type ReleaseSummary = {
   highlights: string[];
 };
 
-/** Beyond this one summary would cost several times a normal one: it is refused, never cut short. */
-export const MAX_NOTES_CHARS = 400_000;
+/** Haiku charges five times more per token above 100K tokens. Longer notes are refused, never cut short. */
+export const MAX_NOTES_CHARS = 250_000;
 
 export const SUMMARY_SCHEMA = {
   type: "object",
@@ -61,9 +61,4 @@ export function parseSummary(json: string): ReleaseSummary | null {
   const highlightLines = lines(highlights);
   if (typeof overview !== "string" || !overview.trim() || !breakingLines || !highlightLines) return null;
   return { overview: oneLine(overview), breaking: breakingLines, highlights: highlightLines };
-}
-
-/** Server-side fallbacks cover Opus, Sonnet and Fable; Haiku rejects the parameter. */
-export function supportsFallbacks(model: string): boolean {
-  return !model.includes("haiku");
 }

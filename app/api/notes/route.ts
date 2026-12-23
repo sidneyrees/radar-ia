@@ -1,5 +1,6 @@
 import { guardApi, sessionUser } from "@/lib/auth/session";
 import { findNotes } from "@/lib/itemNotes";
+import { summariesConfigured } from "@/lib/summarize";
 import { getSummary } from "@/lib/summaryStore";
 
 /**
@@ -18,5 +19,5 @@ export async function GET(request: Request) {
     getSummary(item).catch(() => null),
   ]);
   if ("error" in found) return Response.json({ error: found.error }, { status: found.status });
-  return Response.json({ notes: found.notes, summary });
+  return Response.json({ notes: found.notes, summary, canSummarize: summariesConfigured() });
 }

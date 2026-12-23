@@ -38,7 +38,7 @@ export default function ReleasePanel({
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
-  const [loaded, setLoaded] = useState<{ notes: string; summary: ReleaseSummary | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ notes: string; summary: ReleaseSummary | null; canSummarize: boolean } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -56,7 +56,7 @@ export default function ReleasePanel({
     })
       .then(async (res) => {
         const data = await res.json().catch(() => ({}));
-        if (res.ok) setLoaded({ notes: data.notes, summary: data.summary ?? null });
+        if (res.ok) setLoaded({ notes: data.notes, summary: data.summary ?? null, canSummarize: data.canSummarize === true });
         else setError(data.error || "No se pudieron cargar las notas.");
       })
       .catch(() => {
@@ -115,7 +115,7 @@ export default function ReleasePanel({
             <Loading />
           ) : loaded.notes.trim() ? (
             <>
-              <ReleaseSummaryBox item={item} initial={loaded.summary} />
+              {(loaded.summary || loaded.canSummarize) && <ReleaseSummaryBox item={item} initial={loaded.summary} />}
               <Notes markdown={loaded.notes} baseUrl={item.url} />
             </>
           ) : (
