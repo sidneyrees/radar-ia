@@ -1,20 +1,23 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bell,
   BellOff,
+  Bookmark,
   Check,
   CheckCheck,
   ChevronDown,
   Filter,
   Inbox,
   Layers,
+  Loader2,
   Moon,
   PanelLeftClose,
   PanelLeftOpen,
   Radar,
+  Search,
   SlidersHorizontal,
   Sun,
   Undo2,
@@ -23,19 +26,24 @@ import {
 import { useRouter } from "next/navigation";
 import { OnlyPrereleases, ReleaseItem, SourceRecord } from "@/lib/types";
 import { relativeDate } from "@/lib/formatDate";
+import { MAX_QUERY } from "@/lib/search";
 import { pushLabel, pushTitle, usePush, type PushStatus } from "./push-subscribe";
 import UserMenu, { type SessionUser } from "./user-menu";
 import SourcesManager from "./sources-manager";
 import ReleasePanel from "./release-panel";
 import { useReadState } from "./use-read-state";
+import { useSaved } from "./use-saved";
+import { useSearch } from "./use-search";
 
 const THEME_KEY = "radar_theme";
 const SIDEBAR_KEY = "radar_sidebar";
 const TICKER_KEY = "radar_ticker";
 const DAY = 24 * 60 * 60 * 1000;
-const UNDO_MS = 8000;
+const TOAST_MS = 8000;
 
-type View = "all" | "unread" | "sources";
+type View = "all" | "unread" | "saved" | "sources";
+
+type Toast = { text: string; undo?: () => void };
 
 function store(key: string, value: string) {
   try {
@@ -81,8 +89,12 @@ export default function RadarApp({
   const [source, setSource] = useState<string>("all");
   const { readIds, mark } = useReadState();
   const [openItem, setOpenItem] = useState<ReleaseItem | null>(null);
-  /** Lo último marcado en bloque, mientras se puede deshacer. */
-  const [undoIds, setUndoIds] = useState<string[] | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const showError = useCallback((text: string) => setToast({ text }), []);
+  const { saved, savedIds, setItemSaved } = useSaved(showError);
+  const [query, setQuery] = useState("");
+  const search = useSearch(query);
+  const searchInput = useRef<HTMLInputElement>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(true);
   const [collapsed, setCollapsed] = useState(false);
@@ -123,10 +135,22 @@ export default function RadarApp({
   }, []);
 
   useEffect(() => {
-    if (!undoIds) return;
-    const timer = window.setTimeout(() => setUndoIds(null), UNDO_MS);
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
     return () => window.clearTimeout(timer);
-  }, [undoIds]);
+  }, [toast]);
+
+  // "/" lleva al buscador, salvo que ya se esté escribiendo en algún campo.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const typing = e.target instanceof HTMLElement && e.target.closest("input, textarea, select, dialog");
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey || typing || !searchInput.current) return;
+      e.preventDefault();
+      searchInput.current.focus();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // El panel ocupa una entrada del historial: en el celular, "atrás" lo cierra en vez de salir.
   useEffect(() => {
@@ -151,7 +175,15 @@ export default function RadarApp({
 
   function markAllRead(ids: string[]) {
     mark(ids, true);
-    setUndoIds(ids);
+    const s = ids.length === 1 ? "" : "s";
+    setToast({ text: `${ids.length} marcado${s} como leído${s}`, undo: () => mark(ids, false) });
+  }
+
+  function toggleSaved(item: ReleaseItem) {
+    const save = !savedIds.has(item.id);
+    setItemSaved(item, save);
+    // Guardar se ve en el botón; quitar puede ser un toque sin querer.
+    setToast(save ? null : { text: "Quitado de Guardados", undo: () => setItemSaved(item, true) });
   }
 
   function toggleTheme() {
@@ -199,15 +231,21 @@ export default function RadarApp({
     [items]
   );
 
-  const filtered = items.filter(
+  // Los guardados pueden no estar ya en el feed: esa vista tiene su propia lista y no usa leído/no leído.
+  const inSaved = view === "saved";
+  const inView = inSaved ? saved : items;
+  const filtered = inView.filter(
     (i) =>
-      (source === "all" || i.sourceId === source) && (view !== "unread" || !readIds.has(i.id))
+      (source === "all" || i.sourceId === source) &&
+      (view !== "unread" || !readIds.has(i.id)) &&
+      search.match(i)
   );
-  const unreadInView = filtered.filter((i) => !readIds.has(i.id));
+  const unreadInView = inSaved ? [] : filtered.filter((i) => !readIds.has(i.id));
+  const countIn = (id: string) => (inSaved ? saved.filter((i) => i.sourceId === id).length : stats.total.get(id) || 0);
   const activeSource = sources.find((s) => s.id === source);
   const sourceColor = (id: string) => sources.find((s) => s.id === id)?.color;
-  const title = view === "unread" ? "Sin leer" : view === "sources" ? "Fuentes" : "Feed";
-  const feedView: View = view === "sources" ? "all" : view;
+  const title = { all: "Feed", unread: "Sin leer", saved: "Guardados", sources: "Fuentes" }[view];
+  const feedView: View = view === "unread" ? "unread" : "all";
 
   // Ticker: lo de los últimos 14 días; si no hay nada, los 8 más recientes.
   const tickerItems = useMemo(() => {
@@ -252,6 +290,17 @@ export default function RadarApp({
                   <span className="label">Sin leer</span>
                   <NavBadge count={stats.unreadAll} />
                 </button>
+                <button
+                  className={`nav-item${inSaved ? " active" : ""}`}
+                  onClick={() => go("saved")}
+                  title="Guardados"
+                >
+                  <span className="nav-icon-wrap">
+                    <Bookmark className="icon" />
+                  </span>
+                  <span className="label">Guardados</span>
+                  <span className="count readout">{saved.length}</span>
+                </button>
               </div>
             </div>
 
@@ -270,7 +319,7 @@ export default function RadarApp({
                   return (
                     <button
                       key={s.id}
-                      className={`nav-item${source === s.id ? " active" : ""}`}
+                      className={`nav-item${source === s.id && !inSaved ? " active" : ""}`}
                       onClick={() => go(feedView, s.id)}
                       title={s.label}
                     >
@@ -329,7 +378,7 @@ export default function RadarApp({
                 <span aria-hidden="true">/</span>
                 {activeSource ? (
                   <>
-                    <button onClick={() => go(feedView)}>{title}</button>
+                    <button onClick={() => go(view)}>{title}</button>
                     <span aria-hidden="true">/</span>
                     <span className="current">{activeSource.label}</span>
                   </>
@@ -383,7 +432,7 @@ export default function RadarApp({
                     {activeSource && <span className="filter-count">1</span>}
                   </button>
                 </div>
-                <div className="page-actions">
+                {!inSaved && <div className="page-actions">
                   <button
                     className="btn btn-outline btn-sm"
                     onClick={() => markAllRead(unreadInView.map((i) => i.id))}
@@ -392,11 +441,48 @@ export default function RadarApp({
                     <CheckCheck className="icon" />
                     Marcar todo como leído
                   </button>
-                </div>
+                </div>}
               </div>
               <p className="page-sub">
-                Lanzamientos de tu stack de IA en un solo feed — sin ir herramienta por herramienta.
+                {inSaved
+                  ? "Lo que apartaste para después. Queda acá aunque salga del feed."
+                  : "Lanzamientos de tu stack de IA en un solo feed — sin ir herramienta por herramienta."}
               </p>
+
+              <div className="search" role="search">
+                {search.searching ? <Loader2 className="icon spin" /> : <Search className="icon" />}
+                <input
+                  ref={searchInput}
+                  className="input"
+                  type="text"
+                  inputMode="search"
+                  enterKeyHint="search"
+                  value={query}
+                  maxLength={MAX_QUERY}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setQuery("");
+                    if (e.key === "Enter") e.currentTarget.blur();
+                  }}
+                  placeholder="Buscar por texto o versión"
+                  aria-label="Buscar lanzamientos"
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                {query && (
+                  <button
+                    className="icon-btn"
+                    onClick={() => {
+                      setQuery("");
+                      searchInput.current?.focus();
+                    }}
+                    title="Borrar búsqueda"
+                    aria-label="Borrar búsqueda"
+                  >
+                    <X className="icon-3-5" />
+                  </button>
+                )}
+              </div>
 
               {filtersOpen && (
                 <div className="filter-row" role="tablist" aria-label="Filtrar por herramienta">
@@ -406,7 +492,7 @@ export default function RadarApp({
                     role="tab"
                     aria-selected={source === "all"}
                   >
-                    Todas <span className="readout">{items.length}</span>
+                    Todas <span className="readout">{inView.length}</span>
                   </button>
                   {sources.map((s) => (
                     <button
@@ -417,7 +503,7 @@ export default function RadarApp({
                       aria-selected={source === s.id}
                     >
                       <span className="dot" style={{ background: s.color }} aria-hidden="true" />
-                      {s.label} <span className="readout">{stats.total.get(s.id) || 0}</span>
+                      {s.label} <span className="readout">{countIn(s.id)}</span>
                     </button>
                   ))}
                 </div>
@@ -450,7 +536,31 @@ export default function RadarApp({
             )}
 
             {filtered.length === 0 ? (
-              view === "unread" && items.length > 0 ? (
+              search.active ? (
+                <div className="empty">
+                  <p className="t">{search.searching ? "Buscando en las notas…" : "Sin resultados"}</p>
+                  {!search.searching && (
+                    <>
+                      <p className="d">
+                        Nada coincide con “{query.trim()}”{view !== "all" || source !== "all" ? " en esta vista" : ""}.
+                      </p>
+                      {(view !== "all" || source !== "all") && (
+                        <button className="btn btn-outline btn-sm" onClick={() => go("all")}>
+                          Buscar en todo el feed
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              ) : inSaved ? (
+                <div className="empty">
+                  <span className="ic">
+                    <Bookmark className="icon-5" />
+                  </span>
+                  <p className="t">{activeSource ? `Nada guardado de ${activeSource.label}` : "Todavía no guardaste nada"}</p>
+                  <p className="d">Tocá el marcador de un lanzamiento para leerlo después.</p>
+                </div>
+              ) : view === "unread" && items.length > 0 ? (
                 <div className="empty">
                   <span className="ic">
                     <CheckCheck className="icon-5" />
@@ -470,7 +580,8 @@ export default function RadarApp({
             ) : (
               <div className="feed">
                 {filtered.map((item) => {
-                  const isRead = readIds.has(item.id);
+                  const isRead = !inSaved && readIds.has(item.id);
+                  const isSaved = savedIds.has(item.id);
                   return (
                     <div key={item.id} className="release-wrap">
                     <a
@@ -497,19 +608,30 @@ export default function RadarApp({
                         </span>
                       </div>
                       <h2 className="release-title">
-                        {!isRead && <span className="unread" title="Sin leer" />}
+                        {!isRead && !inSaved && <span className="unread" title="Sin leer" />}
                         {item.title}
                       </h2>
                       {item.excerpt && <p className="release-excerpt">{item.excerpt}</p>}
                     </a>
+                    <div className="release-actions">
                     <button
-                      className="icon-btn release-toggle"
+                      className={`icon-btn${isSaved ? " is-saved" : ""}`}
+                      onClick={() => toggleSaved(item)}
+                      aria-pressed={isSaved}
+                      title={isSaved ? "Quitar de Guardados" : "Guardar para después"}
+                      aria-label={`Guardar: ${item.sourceLabel} ${item.title}`}
+                    >
+                      <Bookmark className="icon-3-5" />
+                    </button>
+                    {!inSaved && <button
+                      className="icon-btn"
                       onClick={() => mark([item.id], !isRead)}
                       title={isRead ? "Marcar como no leído" : "Marcar como leído"}
                       aria-label={`Marcar como ${isRead ? "no leído" : "leído"}: ${item.sourceLabel} ${item.title}`}
                     >
                       {isRead ? <Undo2 className="icon-3-5" /> : <Check className="icon-3-5" />}
-                    </button>
+                    </button>}
+                    </div>
                     </div>
                   );
                 })}
@@ -587,26 +709,30 @@ export default function RadarApp({
           item={openItem}
           color={sourceColor(openItem.sourceId) ?? openItem.sourceColor}
           isRead={readIds.has(openItem.id)}
+          isSaved={savedIds.has(openItem.id)}
+          onToggleSaved={() => toggleSaved(openItem)}
           onToggleRead={() => mark([openItem.id], !readIds.has(openItem.id))}
           onClose={closePanel}
         />
       )}
 
-      {undoIds && (
+      {toast && (
         <div className="toast" role="status">
           <span>
-            {undoIds.length} marcado{undoIds.length === 1 ? "" : "s"} como leído{undoIds.length === 1 ? "" : "s"}
+            {toast.text}
           </span>
-          <button
-            className="btn btn-outline btn-sm"
-            onClick={() => {
-              mark(undoIds, false);
-              setUndoIds(null);
-            }}
-          >
-            <Undo2 className="icon" />
-            Deshacer
-          </button>
+          {toast.undo && (
+            <button
+              className="btn btn-outline btn-sm"
+              onClick={() => {
+                toast.undo?.();
+                setToast(null);
+              }}
+            >
+              <Undo2 className="icon" />
+              Deshacer
+            </button>
+          )}
         </div>
       )}
 
@@ -620,6 +746,10 @@ export default function RadarApp({
           <Inbox className="icon-5" />
           <NavBadge count={stats.unreadAll} />
           Sin leer
+        </button>
+        <button className={inSaved ? "active" : ""} onClick={() => go("saved")}>
+          <Bookmark className="icon-5" />
+          Guardados
         </button>
         <button className={view === "sources" ? "active" : ""} onClick={() => go("sources")}>
           <SlidersHorizontal className="icon-5" />

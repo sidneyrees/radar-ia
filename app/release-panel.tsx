@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
-import { Check, ExternalLink, Loader2, Undo2, X } from "lucide-react";
+import { Bookmark, Check, ExternalLink, Loader2, Undo2, X } from "lucide-react";
 import type { ReleaseItem } from "@/lib/types";
 import { relativeDate } from "@/lib/formatDate";
 
@@ -21,22 +21,28 @@ export default function ReleasePanel({
   item,
   color,
   isRead,
+  isSaved,
+  onToggleSaved,
   onToggleRead,
   onClose,
 }: {
   item: ReleaseItem;
   color: string;
   isRead: boolean;
+  isSaved: boolean;
+  onToggleSaved: () => void;
   onToggleRead: () => void;
   onClose: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const [notes, setNotes] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const el = dialog.current;
     el?.showModal();
+    closeButton.current?.focus(); // By default it would be "Guardar": Enter must not toggle it.
     return () => el?.close();
   }, []);
 
@@ -79,7 +85,16 @@ export default function ReleasePanel({
             </span>
             {item.version && <span className="badge badge-sm badge-outline badge-mono">{item.version}</span>}
             <span className="readout">{relativeDate(item.publishedAt)}</span>
-            <button className="icon-btn panel-close" onClick={onClose} aria-label="Cerrar" title="Cerrar">
+            <button
+              className={`icon-btn panel-save${isSaved ? " is-saved" : ""}`}
+              onClick={onToggleSaved}
+              aria-pressed={isSaved}
+              aria-label="Guardar para después"
+              title={isSaved ? "Quitar de Guardados" : "Guardar para después"}
+            >
+              <Bookmark className="icon" />
+            </button>
+            <button ref={closeButton} className="icon-btn panel-close" onClick={onClose} aria-label="Cerrar" title="Cerrar">
               <X className="icon" />
             </button>
           </div>

@@ -96,6 +96,16 @@ quitar.
 - `markdown` y `categoryFilter` no se cargan desde la pantalla: son para casos
   puntuales y se definen a mano (abajo).
 
+## Buscador y guardados
+
+- **Buscador** (tecla `/`): por fuente, título, versión y texto; todas las
+  palabras tienen que aparecer, sin importar mayúsculas ni acentos. Filtra al
+  instante lo que está en pantalla y `/api/search` suma los que coinciden por
+  sus notas completas. Busca dentro de la vista y la fuente elegidas.
+- **Guardados**: por cuenta, en `saved_items` (Neon), con una copia del
+  lanzamiento y sus notas para que sobreviva a los 5 por fuente y los 3 meses
+  del feed. Lo quitado se borra de verdad a los 30 días.
+
 ## Leído y notas
 
 - **Leído** se guarda por cuenta en `read_items` (Neon) y se comparte entre
